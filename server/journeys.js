@@ -1,97 +1,99 @@
 import { Router } from 'express'
 import rateLimit from 'express-rate-limit'
+import { MODES_TRANSPORT } from './modes-transport.js'
 import { fraicheurIlevia } from './providers/ilevia.js'
 
 const HEURE = /^([01]\d|2[0-3]):[0-5]\d$/
 
-// Recherche de lieux, d'itinéraires et fraîcheur des données.
-// Rien n'est enregistré ici : la position (lat/lon) sert uniquement à trouver des arrêts proches.
-// Tracés « sur les rues » pour la carte : service de calcul d'itinéraire OpenStreetMap (FOSSGIS, gratuit, sans clé).
-// L'appel passe par notre serveur : le service ne voit jamais l'adresse IP de l'utilisateur.
-const URL_RUES = 'https://routing.openstreetmap.de'
-const PROFILS = { foot: 'routed-foot', car: 'routed-car' }
-const POINT = /^-?\d{1,3}\.\d{1,7},-?\d{1,3}\.\d{1,7}$/
-
-export function creerItineraires({ provider, fraicheur = fraicheurIlevia, fetchImpl = fetch }) {
+// Recherche de lieux et d'itinéraires, départs par arrêt et état du temps réel.
+export function creerItineraires({ provider, fraicheur = provider?.mesurer || fraicheurIlevia, simulationEnabled = false }) {
   const router = Router()
-  // La limite ne concerne que ces routes (et pas celles des routeurs suivants)
-  router.use(['/places', '/journeys', '/data-freshness'], rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false }))
-  router.use('/streets', rateLimit({ windowMs: 60_000, limit: 240, standardHeaders: true, legacyHeaders: false }))
-  const tracesEnMemoire = new Map()
-
-  // GET /api/streets?mode=foot|car&points=lat,lon;lat,lon;…  ->  { path: [[lat, lon], …], distanceM }
-  router.get('/streets', async (req, res) => {
-    const mode = String(req.query.mode || '')
-    const points = String(req.query.points || '').split(';').filter(Boolean)
-    if (!PROFILS[mode] || points.length < 2 || points.length > 60 || !points.every((p) => POINT.test(p))) {
-      return res.status(400).json({ error: 'requete_invalide', message: 'Mode (foot ou car) et 2 à 60 points « lat,lon » attendus.' })
-    }
-    const cle = mode + '|' + points.join(';')
-    const connu = tracesEnMemoire.get(cle)
-    if (connu) return res.json(connu)
-    const coords = points.map((p) => { const [lat, lon] = p.split(','); return `${lon},${lat}` }).join(';')
-    try {
-      const rep = await fetchImpl(`${URL_RUES}/${PROFILS[mode]}/route/v1/driving/${coords}?overview=full&geometries=geojson`, {
-        signal: AbortSignal.timeout(5000), headers: { 'User-Agent': 'TrajetIA (projet etudiant)' },
-      })
-      if (!rep.ok) throw new Error('HTTP ' + rep.status)
-      const donnees = await rep.json()
-      const route = donnees.routes?.[0]
-      if (donnees.code !== 'Ok' || !route) throw new Error(donnees.code || 'pas de tracé')
-      const resultat = { path: route.geometry.coordinates.map(([lon, lat]) => [lat, lon]), distanceM: Math.round(route.distance) }
-      tracesEnMemoire.set(cle, resultat)
-      if (tracesEnMemoire.size > 500) tracesEnMemoire.delete(tracesEnMemoire.keys().next().value)
-      res.json(resultat)
-    } catch (e) {
-      res.status(502).json({ error: 'source_en_erreur', message: 'Tracé sur les rues indisponible.', detail: e.message })
-    }
-  })
+  router.use(['/places', '/journeys', '/departures', '/traffic', '/data-freshness'], rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false }))
 
   const source = () => ({ name: provider.name, real: provider.real })
   // Les horaires d'un réseau se chargent au démarrage (quelques secondes) : on le dit clairement
   const enChargement = (res) => res.status(503).json({
-    error: 'chargement',
-    message: provider.error ? 'Les horaires du réseau n’ont pas pu être chargés : ' + provider.error : 'Chargement des horaires du réseau… quelques secondes.',
+    error: provider.error ? 'source_indisponible' : 'chargement',
+    message: provider.error ? 'Les horaires Ilévia sont temporairement indisponibles.' : 'Les horaires Ilévia se chargent.',
   })
-  const erreurSource = (res, e) => (e.status === 404
-    ? res.status(404).json({ error: e.code || 'introuvable', message: e.message })
-    : res.status(502).json({ error: 'source_en_erreur', message: 'La source de données ne répond pas.', detail: e.message }))
+  const erreurSource = (res, e) => ([400, 404].includes(e.status)
+    ? res.status(e.status).json({ error: e.code || 'introuvable', message: e.message })
+    : res.status(502).json({ error: 'source_en_erreur', message: 'La source de données ne répond pas.' }))
   const indisponible = (res) => res.status(503).json({
     error: 'source_indisponible',
-    message: 'Aucune source de données de transport n’est configurée (jeton NAVITIA_TOKEN manquant).',
+    message: 'La source Ilévia est temporairement indisponible.',
   })
 
   router.get('/places', async (req, res) => {
     if (!provider) return indisponible(res)
     if (provider.ready === false) return enChargement(res)
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : ''
-    const lat = Number(req.query.lat)
-    const lon = Number(req.query.lon)
-    const parPosition = req.query.lat !== undefined && Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
-    if (!parPosition && (q.length < 2 || q.length > 100)) {
+    if (q.length < 2 || q.length > 100) {
       return res.status(400).json({ error: 'requete_invalide', message: 'Saisissez au moins 2 caractères.' })
     }
     try {
-      res.json({ source: source(), places: await provider.places(parPosition ? { lat, lon } : { q }) })
+      res.json({ source: source(), places: await provider.places({ q, arretsSeulement: req.query.type === 'stop_area' }) })
     } catch (e) {
       erreurSource(res, e)
     }
   })
 
+  router.get('/departures', async (req, res) => {
+    if (!provider?.departures) return indisponible(res)
+    if (provider.ready === false) return enChargement(res)
+    const stationId = req.query.station
+    if (typeof stationId !== 'string' || stationId.length > 120 || !stationId.startsWith('station:')) {
+      return res.status(400).json({ error: 'requete_invalide', message: 'Sélectionnez un arrêt Ilévia.' })
+    }
+    try {
+      const rep = await provider.departures({ stationId })
+      if (!rep.station) return res.status(404).json({ error: 'lieu_inconnu', message: 'Cet arrêt est introuvable.' })
+      return res.json({ source: source(), ...rep })
+    } catch (e) {
+      return erreurSource(res, e)
+    }
+  })
+
+  router.get('/traffic', async (_req, res) => {
+    try {
+      if (provider?.infosTrafic) return res.json(await provider.infosTrafic())
+    } catch { /* l’interface affiche l’état du service et permet de réessayer */ }
+    return res.status(503).json({ error: 'trafic_indisponible', message: 'L’info trafic Ilévia est temporairement indisponible.' })
+  })
+
   router.get('/journeys', async (req, res) => {
     if (!provider) return indisponible(res)
     if (provider.ready === false) return enChargement(res)
-    const { from, to, arrive, scenario, incident } = req.query
-    if (typeof from !== 'string' || typeof to !== 'string' || from.length > 120 || to.length > 120 || !HEURE.test(String(arrive))) {
-      return res.status(400).json({ error: 'requete_invalide', message: 'Départ, arrivée et heure (HH:MM) sont obligatoires.' })
+    const { from, to, arrive, scenario, incident, date, mode = 'arrival', transports } = req.query
+    const lieuValide = (v) => typeof v === 'string' && v.trim().length > 0 && v.length <= 120
+    const dateValide = date === undefined || (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
+      && !Number.isNaN(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date)
+    if (!lieuValide(from) || !lieuValide(to) || !dateValide || !['arrival', 'departure'].includes(mode)
+      || (mode === 'arrival' && (typeof arrive !== 'string' || !HEURE.test(arrive))) || (mode === 'departure' && date)) {
+      return res.status(400).json({ error: 'requete_invalide', message: 'Sélectionnez deux lieux et une heure d’arrivée valide ou un départ maintenant.' })
+    }
+    let modesTransport
+    if (transports !== undefined) {
+      modesTransport = typeof transports === 'string' ? transports.split(',') : []
+      if (!modesTransport.length || modesTransport.length > Object.keys(MODES_TRANSPORT).length
+        || modesTransport.some((type) => !Object.hasOwn(MODES_TRANSPORT, type))) {
+        return res.status(400).json({ error: 'transports_invalides', message: 'Sélectionnez le métro, le tram ou le bus.' })
+      }
+    }
+    if (from === to && provider.real) {
+      return res.status(400).json({ error: 'lieux_identiques', message: 'Le départ et l’arrivée doivent être différents.' })
+    }
+    if (incident === '1' && !simulationEnabled) {
+      return res.status(400).json({ error: 'simulation_indisponible', message: 'Les simulations sont disponibles uniquement sur les environnements de test.' })
     }
     try {
       const donnees = await provider.journeys({
-        fromId: from, toId: to, arriveBy: arrive, scenario: provider.real ? undefined : scenario, incident: incident === '1',
+        fromId: from, toId: to, arriveBy: arrive, mode, dateIso: date, modesTransport,
+        scenario: provider.real ? undefined : scenario, incident: incident === '1',
       })
-      res.json({ source: source(), ...donnees })
+      return res.json({ source: source(), ...donnees })
     } catch (e) {
-      erreurSource(res, e)
+      return erreurSource(res, e)
     }
   })
 
@@ -99,8 +101,8 @@ export function creerItineraires({ provider, fraicheur = fraicheurIlevia, fetchI
   router.get('/data-freshness', async (_req, res) => {
     try {
       res.json({ reseaux: [await fraicheur()] })
-    } catch (e) {
-      res.status(502).json({ error: 'source_en_erreur', message: 'Flux temps réel injoignable.', detail: e.message })
+    } catch {
+      res.status(502).json({ error: 'source_en_erreur', message: 'Flux temps réel injoignable.' })
     }
   })
 

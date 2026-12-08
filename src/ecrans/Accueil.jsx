@@ -1,148 +1,207 @@
-import React, { useState } from 'react'
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react'
+import { MODES_TRANSPORT } from '../../server/modes-transport.js'
 import { Icone } from '../Icones.jsx'
-import { Entete, LigneEtapes, Pastille } from '../composants.jsx'
+import { Entete, IconeMode, LigneEtapes, Pastille } from '../composants.jsx'
 import { ChampLieu } from '../formulaires.jsx'
-import { heure, enMinutes } from '../data.js'
-import Carte from '../Carte.jsx'
+import { dateParis, heureDate, jourLocal, libelleHoraire } from '../data.js'
 
-// Écran 1 : Accueil et trajets proposés
+const Carte = lazy(() => import('../Carte.jsx'))
+
+export function CarteTrajet({ trajet, cible, action, choisir, surCarte, lectureSeule }) {
+  const etape = trajet.etapes.find((e) => e.mode !== 'marche')
+  const changementJour = trajet.departAt && trajet.arriveeAt && dateParis(trajet.departAt) !== dateParis(trajet.arriveeAt)
+  const enRetard = cible && trajet.arriveeAt && Date.parse(trajet.arriveeAt) > Date.parse(cible)
+  const avantage = trajet.etiquettes[0]
+  const tempsReel = !lectureSeule && ['estimated', 'mixed'].includes(trajet.horaire)
+  return (
+    <article className={`carte-blanche trajet${trajet.disponible ? '' : ' indisponible'}`}>
+      {trajet.disponible ? (
+        <>
+          <div className="badges statut-trajet">
+            {avantage && <Pastille type="citron">{avantage}</Pastille>}
+            <Pastille type={tempsReel ? 'vert' : 'gris'} icone={tempsReel ? 'radio' : 'clock'}>{lectureSeule ? 'Dernier résultat connu' : libelleHoraire(trajet.horaire)}</Pastille>
+            {enRetard && <Pastille type="orange">Après l’heure demandée</Pastille>}
+          </div>
+          <div className="horaires-trajet horaires-carte">
+            <div><small>Départ</small><b>{heureDate(trajet.departAt, trajet.depart)}</b></div>
+            <Icone nom="arrowRight" taille={18} />
+            <div><small>{changementJour ? 'Arrivée le lendemain' : 'Arrivée'}</small><b>{heureDate(trajet.arriveeAt, trajet.arrivee)}</b></div>
+            <span className="duree-carte">{trajet.duree} min</span>
+          </div>
+          <LigneEtapes etapes={trajet.etapes} avecLigne />
+          {etape && <div className="premier-embarquement">
+            <Icone nom="pin" taille={17} />
+            <p><b>{etape.ligne}</b>{etape.direction && ' · Direction ' + etape.direction}
+              {etape.de && <small>{heureDate(etape.departAt)} · {etape.de}</small>}</p>
+          </div>}
+          {trajet.badges.length > 0 && <div className="badges">{trajet.badges.map((b) => <Pastille key={b.texte} type={b.type} icone={b.icone}>{b.texte}</Pastille>)}</div>}
+          {!lectureSeule && <div className="actions-resultat">
+            <button type="button" className="bouton-detail" onClick={() => choisir(trajet)}>{action || 'Voir le détail'} <Icone nom="arrowRight" taille={16} /></button>
+            {surCarte && <button type="button" className="bouton-contour" onClick={(event) => surCarte(trajet, event.currentTarget)}>
+              <Icone nom="pin" taille={16} /> Voir sur la carte
+            </button>}
+          </div>}
+        </>
+      ) : (
+        <>
+          <strong>{trajet.perturbations[0]?.title || 'Trajet indisponible'}</strong>
+          <p>Cette option ne peut plus être suivie. {trajet.perturbations[0]?.message}</p>
+        </>
+      )}
+    </article>
+  )
+}
+
 export default function Accueil({ app }) {
-  const { depart, arrivee, setDepart, setArrivee, arriverPour, setArriverPour, recherche, prefs } = app
-  const limite = enMinutes(arriverPour)
-  // Trajet dessiné sur la carte : celui que l'utilisateur a touché, sinon le premier de la liste
+  const { depart, arrivee, setDepart, setArrivee, arriverPour, setArriverPour, recherche, mode, setMode, date, setDate } = app
+  const [carte, setCarte] = useState(false)
   const [selection, setSelection] = useState(null)
-  const trajets = recherche.etat === 'ok' ? recherche.trajets : []
-  const affiche = trajets.find((t) => t.id === selection) || trajets[0] || null
+  const formulaire = useRef(null)
+  const resultats = useRef(null)
+  const defilerVersResultats = useRef(false)
+  const titreCarte = useRef(null)
+  const declencheurCarte = useRef(null)
+  const proposes = recherche.trajets.filter((t) => t.disponible)
+  const affiche = proposes.find((t) => t.id === selection) || proposes[0] || null
 
-  const echanger = () => {
-    setDepart(arrivee)
-    setArrivee(depart)
+  useEffect(() => {
+    if (carte && titreCarte.current) {
+      titreCarte.current.focus({ preventScroll: true })
+      titreCarte.current.scrollIntoView({ block: 'start' })
+    }
+  }, [carte, selection, recherche.etat])
+
+  useEffect(() => {
+    if (!defilerVersResultats.current) return
+    if (recherche.etat === 'ok' || recherche.etat === 'erreur') {
+      defilerVersResultats.current = false
+      resultats.current?.scrollIntoView({ block: 'start' })
+    }
+  }, [recherche.etat])
+
+  const lancerRecherche = (e) => {
+    e.preventDefault()
+    defilerVersResultats.current = Boolean(depart && arrivee)
+    setCarte(false)
+    app.chercher()
+  }
+
+  const modifierRecherche = () => {
+    formulaire.current?.focus({ preventScroll: true })
+    formulaire.current?.scrollIntoView({ block: 'start' })
+  }
+
+  const lieuCarte = (lieu) => {
+    if (!lieu || Number.isFinite(lieu.lat) || !lieu.id.startsWith('addr:')) return lieu
+    const [lon, lat] = lieu.id.slice(5).split(',').map(Number)
+    return { ...lieu, lat, lon }
   }
 
   return (
-    <div className="ecran">
-      <Entete onCloche={() => app.aller('alertes')} />
-
-      <h1 className="titre-accueil">Bonjour !</h1>
-      <p className="sous-titre">Des trajets plus sereins, même en cas de perturbations.</p>
-
-      <button className="bandeau-ia" onClick={() => app.aller('alertes')}>
-        <span className="etincelle"><Icone nom="sparkles" taille={20} /></span>
-        <span><b>IA pour anticiper les perturbations</b><small>Des itinéraires plus fiables, en temps réel.</small></span>
-        <Icone nom="chevronRight" taille={18} className="chevron" />
-      </button>
-
-      <div className="carte-blanche formulaire">
-        <div className="ab">
-          <div className="pastille-ab">A</div>
-          <div className="trait-ab" />
-          <div className="pastille-ab">B</div>
-        </div>
-        <div className="champs">
-          <ChampLieu etiquette="Départ" lieu={depart} onChoisir={setDepart} onPosition={prefs.position ? app.utiliserPosition : null} />
-          <ChampLieu etiquette="Arrivée" lieu={arrivee} onChoisir={setArrivee} />
-        </div>
-        <button className="bouton-rond echange" onClick={echanger} aria-label="Inverser départ et arrivée"><Icone nom="swap" taille={18} /></button>
-      </div>
-
-      <Carte position={app.position} depart={depart} arrivee={arrivee} localisation={app.localisation} onLocaliser={app.localiser} trajet={affiche} />
-      {affiche && (
-        <div className="legende-carte">
-          <Icone nom="route" taille={14} /> Sur la carte : <b>{affiche.etiquette.toLowerCase()}</b>, arrivée {heure(affiche.arrivee)}.
-          {trajets.length > 1 && <span> Touchez un autre trajet pour l’afficher.</span>}
-        </div>
-      )}
-
-      <div className="ligne-recherche">
-        <label className="champ-heure">
-          <span className="avec-ico"><Icone nom="clock" taille={16} /> Arriver pour</span>
-          <input type="time" value={arriverPour} onChange={(e) => setArriverPour(e.target.value)} />
-        </label>
-        <button className="bouton-principal" onClick={() => app.chercher()}><span className="avec-ico">Rechercher <Icone nom="arrowUpRight" taille={16} /></span></button>
-      </div>
-
-      <div className="modes" aria-hidden="true">
-        <span className="mode-chip"><i className="icone train"><Icone nom="train" taille={14} /></i>Train</span>
-        <span className="mode-chip"><i className="icone metro">M</i>Métro</span>
-        <span className="mode-chip"><i className="icone tram"><Icone nom="tram" taille={14} /></i>Tram</span>
-        <span className="mode-chip"><i className="icone bus"><Icone nom="bus" taille={14} /></i>Bus</span>
-        <span className="mode-chip"><i className="icone marche"><Icone nom="walk" taille={14} /></i>Marche</span>
-      </div>
-
-      {recherche.etat === 'ok' && recherche.perturbation && (
-        <button className="alerte-orange cliquable" onClick={() => app.aller('perturbation')}>
-          <span className="rond-alerte">!</span>
-          <span>
-            <b>{recherche.perturbation.simulee ? 'Incident simulé sur votre trajet (test)' : 'Perturbation détectée sur votre trajet'}</b>
-            <small>
-              {recherche.perturbation.cause} Si vous continuez : arrivée {heure(recherche.perturbation.continuerArrivee)}.{' '}
-              {recherche.perturbation.alternatives.length > 0 ? 'Voir la recommandation et les alternatives.' : 'Aucune alternative n’évite la ligne touchée.'}
-            </small>
-          </span>
-          <Icone nom="chevronRight" taille={18} className="chevron" />
-        </button>
-      )}
-      {recherche.etat === 'ok' && !recherche.perturbation && recherche.trajets.length > 0 && (
-        <div className="note vert etat-trajet" role="status">
-          <Icone nom="checkCircle" taille={16} />
-          <span>
-            <b>Aucune perturbation sur votre trajet.</b>{' '}
-            Trajet conseillé : départ {heure(recherche.trajets[0].arrivee - recherche.trajets[0].duree)}, arrivée {heure(recherche.trajets[0].arrivee)}
-            {recherche.trajets[0].arrivee <= limite ? ` (à l’heure pour ${arriverPour}).` : ` (après ${arriverPour} : partez dès que possible).`}
-          </span>
-        </div>
-      )}
-
-      <div className="titre-liste">
-        <h2>Trajets proposés</h2>
-        <button className="lien" onClick={app.enregistrerTrajet}><span className="avec-ico"><Icone nom="plus" taille={14} /> Enregistrer ce trajet</span></button>
-      </div>
-
-      {recherche.etat === 'ok' && (
-        <div className="note gris marge">
-          {recherche.jour === 'tomorrow'
-            ? <><Icone nom="calendar" taille={14} /> {`Horaires de demain à ${arriverPour} : horaires officiels du réseau (le temps réel ne concerne que les trajets du moment).`}</>
-            : recherche.tempsReel ? <><Icone nom="radio" taille={14} /> Retards et suppressions du moment pris en compte (temps réel Ilévia).</> : <><Icone nom="clock" taille={14} /> Horaires officiels du réseau (temps réel indisponible pour le moment).</>}
-        </div>
-      )}
-      {recherche.etat === 'vide' && <div className="note gris">Choisissez un départ et une arrivée parmi les suggestions : les trajets s’affichent automatiquement.</div>}
-      {recherche.etat === 'chargement' && <div className="chargement"><span className="rouleau" /><b>Recherche des meilleurs trajets…</b></div>}
-      {recherche.etat === 'erreur' && <div className="note orange" role="alert"><Icone nom="alert" taille={14} /> {recherche.erreur}</div>}
-      {recherche.etat === 'ok' && recherche.trajets.length === 0 && <div className="note gris">Aucun trajet trouvé pour cette recherche.</div>}
-
-      {recherche.etat === 'ok' && recherche.trajets.map((t, i) => {
-        const enRetard = t.arrivee > limite
-        return (
-          <div
-            key={t.id} className={'carte-blanche trajet cliquable-trajet' + (i === 0 ? ' meilleur' : '') + (t === affiche ? ' sur-carte' : '')}
-            onClick={() => { setSelection(t.id); document.querySelector('.carte-zone')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }}
-          >
-            <div className="trajet-haut">
-              <div>
-                <div className="duree">{t.duree} min</div>
-                <div className={'arrivee' + (enRetard ? ' rouge' : '')}>
-                  {enRetard ? 'Arrive après ' + arriverPour + ' · ' : ''}Arrivée {heure(t.arrivee)}
-                </div>
-              </div>
-              <Pastille type={t.typeEtiquette}>{t.etiquette}</Pastille>
-            </div>
-            <LigneEtapes etapes={t.etapes} />
-            <div className="badges">
-              {t.badges.map((b) => <Pastille key={b.texte} type={b.type} icone={b.icone}>{b.texte}</Pastille>)}
-            </div>
-            <button className="bouton-contour large" onClick={(e) => { e.stopPropagation(); app.choisir(t) }}><span className="avec-ico">Suivre ce trajet <Icone nom="arrowRight" taille={16} /></span></button>
+    <div className="ecran ecran-recherche">
+      <header className="accueil-hero">
+        <Entete onCloche={() => app.aller('alertes')} />
+        <p className="zone-reseau"><Icone nom="pin" taille={14} /> Lille · Réseau Ilévia</p>
+        <h1 className="titre-page" tabIndex={-1}>Où allez-vous ?</h1>
+      </header>
+      <form className="carte-blanche recherche-form" ref={formulaire} aria-label="Recherche d’itinéraire" tabIndex={-1} onSubmit={lancerRecherche}>
+        <div className="formulaire">
+          <div className="ab" aria-hidden="true"><span className="point-depart" /><span className="trait-ab" /><span className="point-arrivee" /></div>
+          <div className="champs">
+            <ChampLieu etiquette="Départ" lieu={depart} onChoisir={setDepart} />
+            <ChampLieu etiquette="Arrivée" lieu={arrivee} onChoisir={setArrivee} />
           </div>
-        )
-      })}
+          <button type="button" className="bouton-rond echange" onClick={() => { setDepart(arrivee); setArrivee(depart) }}
+            aria-label="Inverser départ et arrivée"><Icone nom="swap" taille={18} /></button>
+        </div>
+        <div className="recherche-actions">
+          <fieldset className="choix-horaire">
+            <legend className="sr-only">Quand souhaitez-vous voyager ?</legend>
+            <label><input type="radio" name="horaire" checked={mode === 'departure'} onChange={() => setMode('departure')} />
+              <span><Icone nom="clock" taille={16} /> Partir maintenant</span>
+            </label>
+            <label><input type="radio" name="horaire" checked={mode === 'arrival'} onChange={() => setMode('arrival')} />
+              <span><Icone nom="calendar" taille={16} /> Arriver à</span>
+            </label>
+          </fieldset>
+          {mode === 'arrival' && <div className="champs-horaire">
+            <label className="champ"><small>Date du voyage</small><input type="date" min={dateParis()} required value={date} onChange={(e) => setDate(e.target.value)} /></label>
+            <label className="champ"><small>Heure d’arrivée</small><input type="time" required value={arriverPour} onChange={(e) => setArriverPour(e.target.value)} /></label>
+          </div>}
+          <fieldset className="modes-transport">
+            <legend>Modes de transport</legend>
+            <div className="modes-boutons">
+              <button type="button" className="mode-transport" aria-pressed={!app.modesTransport.length} onClick={() => app.basculerTransport()}>Tous</button>
+              {Object.entries(MODES_TRANSPORT).map(([id, libelle]) =>
+                <button key={id} type="button" className="mode-transport" aria-pressed={app.modesTransport.includes(id)} onClick={() => app.basculerTransport(id)}>
+                  <IconeMode mode={id} /> {libelle}
+                </button>
+              )}
+            </div>
+          </fieldset>
+          <button className="bouton-principal" type="submit" disabled={recherche.etat === 'chargement'}>
+            Rechercher <span className="action-fleche"><Icone nom="arrowRight" taille={18} /></span>
+          </button>
+        </div>
+      </form>
 
-      {recherche.etat === 'ok' && recherche.simule && (
-        <div className="note orange marge"><Icone nom="flask" taille={14} /> Incident simulé actif (test). Relancez la recherche pour revenir à la situation réelle.</div>
-      )}
-      {recherche.etat === 'ok' && recherche.trajets.length > 0 && (
-        <button className="bouton-demo" onClick={app.simuler}>
-          <Icone nom="flask" taille={16} /> Tester : simuler un incident sur ma ligne (horaires réels)
+      {recherche.etat === 'vide' && <div className="raccourcis">
+        <button className="raccourci raccourci-departs" type="button" onClick={() => app.aller('departs')}>
+          <span className="embleme"><Icone nom="clock" taille={22} /></span>
+          <Icone nom="arrowRight" taille={17} />
+          <span className="raccourci-texte"><b>Prochains départs</b><small>Horaires par arrêt</small></span>
         </button>
-      )}
+        <button className="raccourci raccourci-trafic" type="button" onClick={() => app.aller('trafic')}>
+          <span className="embleme trafic"><Icone nom="alert" taille={21} /></span>
+          <Icone nom="arrowRight" taille={17} />
+          <span className="raccourci-texte"><b>Info trafic</b><small>Perturbations Ilévia</small></span>
+        </button>
+      </div>}
+
+      {recherche.etat !== 'vide' && <section className="resultats" aria-label="Résultats de la recherche" ref={resultats}>
+        {recherche.etat === 'chargement' && <div className="chargement" role="status"><span className="rouleau" /> Recherche des trajets Ilévia…</div>}
+        {recherche.etat === 'erreur' && <div className="note orange" role="alert">{recherche.erreur}</div>}
+        {recherche.etat === 'ok' && (
+          <>
+            <div className="entete-resultats">
+              <div className="titre-liste">
+                <h2>Trajets proposés</h2>
+                <button type="button" className="bouton-contour" onClick={modifierRecherche}>Modifier</button>
+              </div>
+              {recherche.parametres && <p className="ligne-recherche">
+                <Icone nom="route" taille={19} />
+                <span>{recherche.parametres.d.label} → {recherche.parametres.a.label}</span>
+              </p>}
+              {recherche.date && <p className="contexte-trajet">{jourLocal(recherche.date)}{recherche.realtimeAt && recherche.tempsReel && ' · Données mises à jour à ' + heureDate(recherche.realtimeAt)}</p>}
+              {!recherche.ancien && mode === 'arrival' && proposes.length > 0 &&
+                <button type="button" className="bouton-contour" onClick={app.enregistrerTrajet}><Icone nom="heart" taille={16} /> Ajouter aux favoris</button>}
+            </div>
+            {recherche.ancien && <p className="note orange" role="status">{recherche.erreur} Résultat conservé à {heureDate(recherche.consulteA)}. Relancez la recherche avant de partir.</p>}
+            {recherche.simulation && <p className="note orange">Scénario simulé. Relancez la recherche pour le quitter.</p>}
+            {recherche.perturbation && <button className="alerte-orange cliquable" onClick={() => app.aller('perturbation')}>
+              <Icone nom="alert" taille={20} /><span><b>{recherche.perturbation.ligne}</b><small>Comparer les options disponibles</small></span><Icone nom="chevronRight" />
+            </button>}
+            {!proposes.length && <p className="note orange" role="status">Aucune option praticable pour cette recherche.</p>}
+            {carte && !recherche.ancien && <aside className="carte-resultats" aria-label="Carte du trajet">
+              <div className="titre-liste">
+                <h2 ref={titreCarte} tabIndex={-1}>Carte du trajet</h2>
+                <button className="lien" onClick={() => { setCarte(false); declencheurCarte.current?.focus() }}>Masquer</button>
+              </div>
+              <Suspense fallback={<p role="status">Chargement de la carte…</p>}>
+                <Carte depart={lieuCarte(depart)} arrivee={lieuCarte(arrivee)} trajet={affiche} />
+              </Suspense>
+            </aside>}
+            {recherche.trajets.map((t) => <CarteTrajet key={t.id} trajet={t} cible={recherche.cible} choisir={app.choisir} lectureSeule={recherche.ancien}
+              surCarte={(v, bouton) => {
+                declencheurCarte.current = bouton
+                if (carte && selection === v.id) titreCarte.current?.focus()
+                setSelection(v.id)
+                setCarte(true)
+              }} />)}
+            {!recherche.ancien && app.sante?.simulation && proposes.length > 0 && <button className="bouton-demo" onClick={app.simuler}>Simuler un incident de test</button>}
+          </>
+        )}
+      </section>}
     </div>
   )
 }

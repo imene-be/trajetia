@@ -1,72 +1,41 @@
 # TrajetIA
 
-Application web mobile qui aide à garder son trajet en transport en commun malgré les perturbations : elle détecte un retard ou une suppression, compare avec le meilleur trajet de remplacement et recommande quoi faire.
+TrajetIA prépare les déplacements sur le réseau Ilévia dans la métropole lilloise. La recherche d’itinéraires et les prochains départs sont disponibles sans compte. Les résultats distinguent les horaires prévus, les estimations disponibles et les passages indisponibles.
 
-Elle fonctionne **avec de vraies données et sans aucune clé** : horaires officiels et retards en temps réel du réseau **Ilévia** (métropole de Lille), adresses de la Base Adresse Nationale.
+## Démarrer en local
 
-## Le parcours
+Prérequis: Node.js 24 et npm. Depuis le dossier du projet:
 
-1. **Accueil** : saisir un départ et une arrivée (arrêts Ilévia ou adresses), choisir l'heure d'arrivée. Les trajets sont calculés sur les horaires officiels, avec les retards et suppressions du moment.
-2. **Perturbation** : si le trajet habituel est en retard ou supprimé, l'application le détecte, affiche « Si vous continuez » face au meilleur trajet de remplacement, et demande une recommandation à l'IA (ou affiche un plan B).
-3. **Simulation** : le bouton « Tester : simuler un incident sur ma ligne » bloque la ligne pendant 25 minutes pour voir le parcours sans attendre une vraie panne. Horaires et itinéraires restent réels, seul l'incident est simulé, et l'application l'indique.
-4. **Aussi** : itinéraires alternatifs, trajet en cours, alertes (trajets enregistrés, préférences), profil (compte, données, état des services, fraîcheur du temps réel).
-
-## Technologies
-
-- React 18 et Vite
-- Node.js et Express 5
-- SQLite pour les comptes et les trajets
-- Calcul d'itinéraires sur des données GTFS (données ouvertes)
-- Notifications push (Web Push et service worker)
-- Recommandation par IA compatible avec plusieurs fournisseurs (Groq, Gemini, Ollama, Claude), avec repli sur des règles sans clé
-- Tests automatiques et parcours de bout en bout dans Chrome
-
-## Lancer le projet
-
-```bash
-git clone https://github.com/imene-be/trajetia.git
-cd trajetia
-npm install
+```sh
+npm ci
 npm run dev
 ```
 
-Ouvrez l'adresse affichée dans le terminal (en général [http://localhost:5173](http://localhost:5173)). Au premier démarrage, le serveur télécharge les horaires du réseau (9,5 Mo) : un bandeau « Chargement des horaires… » passe au vert quand les données réelles sont prêtes.
+Ouvrez l’URL affichée par Vite, habituellement `http://localhost:5173`. Le serveur écoute par défaut sur la boucle locale au port 3001. Au premier démarrage il télécharge les horaires publics Ilévia. La base PostgreSQL embarquée PGlite est créée dans `data/pgdata`.
 
-## Aller plus loin (facultatif)
-
-Copiez `.env.example` en `.env` pour activer des options.
-
-| Ajout | Effet |
-|---|---|
-| `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY` | une vraie IA (Groq, Gemini ou Ollama en local). Sans rien : recommandation automatique par règles |
-| `ANTHROPIC_API_KEY` | alternative : l'API Claude |
-| `npm run vapid` puis les clés dans `.env` | notifications push |
-| `NAVITIA_TOKEN` | SNCF et d'autres réseaux que Lille |
+La recherche d’adresse utilise la Géoplateforme IGN. La carte facultative utilise des tuiles OpenStreetMap et dessine des liaisons indicatives entre les arrêts. Le calcul de marche reste estimé. La présence d’estimations varie par mode et par course.
 
 ## Tests
 
-```bash
-npm test                 # tests automatiques du serveur
-npm run test:complet     # parcours complet dans Chrome
-npm run rapport          # régénère RAPPORT.md avec les résultats réels
+```sh
+npm test                 # tests moteur et HTTP isolés
+npm run test:complet     # build et parcours Chrome avec serveur et base temporaires
+npm run test:dev         # même parcours via Vite et son proxy
+npm run test:live        # vérification séparée avec les flux publics Ilévia
+npm audit                # avis liés au lockfile
 ```
 
-## Structure
+Les tests Chrome cherchent un navigateur installé. Définissez `CHROME` si nécessaire. Ils ne chargent pas vos clés et bloquent les requêtes applicatives vers des hôtes tiers. Le rapport d’école et ses captures dans `docs/captures/` décrivent une version antérieure.
 
-```
-server/          serveur : comptes, trajets, itinéraires, IA, notifications, surveillance
-  providers/     gtfs.js (réel), navitia.js (optionnel), demo.js (tests)
-  tests/         tests automatiques
-src/             application React
-public/sw.js     service worker des notifications
-scripts/         lanceur, clés push, test de bout en bout
-```
+## Configuration et exploitation
 
-## Documentation
+[Voir les variables disponibles](.env.example). Laisser l’IA externe et les notifications désactivées tant que leur configuration n’est pas validée. En production, renseigner un secret de session, les origines publiques et un dossier GTFS inscriptible. Utiliser PostgreSQL distant si le disque de l’instance n’est pas persistant.
 
-- [COMPRENDRE.md](COMPRENDRE.md) : le guide de l'équipe, fichier par fichier
-- [RAPPORT.md](RAPPORT.md) : présentation complète, résultats des tests et déroulé de démonstration
+Pour un serveur permanent, `npm start` construit et sert l’application. Le Dockerfile et la fonction Vercel représentent deux modes de déploiement. Valider les variables, la fraîcheur des données, les sauvegardes et la disponibilité des notifications dans l’environnement choisi. Les cadences de surveillance dépendent de l’hébergement et des tâches planifiées.
 
----
-
-Réalisé par [Imène Bentifraouine](https://imenebe.fr).
+- `src/` contient les écrans React et la carte Leaflet chargée à la demande.
+- `server/` contient l’API Express, les comptes, les favoris, la surveillance et le moteur Ilévia.
+- `server/tests/` contient les scénarios locaux et les deux tests des données ouvertes.
+- `api/index.js` adapte l’API à Vercel.
+- `public/sw.js` reçoit le push sur les appareils abonnés.
+- `public/stats.html` affiche les agrégats de la campagne QR. La mesure d’audience est facultative.

@@ -6,7 +6,7 @@ import { PGlite } from '@electric-sql/pglite'
 //  - EN PRODUCTION (Vercel, Neon, Supabase…) : une adresse postgres://… dans DATABASE_URL.
 //  - EN LOCAL, sans rien installer : PGlite, un vrai PostgreSQL qui tourne dans le programme et garde ses
 //    données dans un dossier (data/pgdata), ou en mémoire pour les tests ('memory://').
-// Le reste du code ne voit qu'une petite interface : get / all / run / exec.
+// Le reste du code ne voit qu'une petite interface : get / all / run / transaction.
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS users (
@@ -56,6 +56,13 @@ const SCHEMA = `
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   );
   CREATE INDEX IF NOT EXISTS events_name ON events(name, created_at);
+  CREATE TABLE IF NOT EXISTS revoked_sessions (
+    token_hash TEXT PRIMARY KEY,
+    expires_at TIMESTAMPTZ NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS trips_user ON trips(user_id);
+  CREATE INDEX IF NOT EXISTS subscriptions_user ON push_subscriptions(user_id);
+  CREATE INDEX IF NOT EXISTS alerts_user ON alerts(user_id, id);
   CREATE TABLE IF NOT EXISTS ai_calls (
     id SERIAL PRIMARY KEY,
     model TEXT NOT NULL,
@@ -75,23 +82,38 @@ export async function openDb(cible, options = {}) {
   let executer // (sql, params) -> { rows, count }
   let fermer
   let type
+  let transaction
 
   if (estUneAdressePostgres(cible)) {
     type = 'postgres'
     const pool = new pg.Pool({ connectionString: cible, max: options.max ?? 5, idleTimeoutMillis: 10_000 })
     executer = async (sql, params) => { const r = await pool.query(sql, params); return { rows: r.rows, count: r.rowCount ?? 0 } }
     fermer = () => pool.end()
-    // Création des tables : on saute l'étape si tout existe déjà (cas normal). Pas de verrou de session :
-    // il est incompatible avec le pooler de Neon. Si deux démarrages simultanés se croisent, le perdant réessaie.
-    const existe = async () => (await pool.query("SELECT to_regclass('public.ai_calls') AS t")).rows[0].t !== null
-    if (!(await existe())) {
-      for (let essai = 1; ; essai++) {
-        try { await pool.query(SCHEMA); break } catch (e) {
-          if (essai >= 4) throw e
-          await new Promise((r) => setTimeout(r, 400 * essai))
-        }
+    transaction = async (traiter) => {
+      const conn = await pool.connect()
+      try {
+        await conn.query('BEGIN')
+        const tx = interface_('postgres', async (sql, params) => {
+          const r = await conn.query(sql, params)
+          return { rows: r.rows, count: r.rowCount ?? 0 }
+        })
+        const resultat = await traiter(tx)
+        await conn.query('COMMIT')
+        return resultat
+      } catch (e) {
+        await conn.query('ROLLBACK')
+        throw e
+      } finally {
+        conn.release()
       }
     }
+    await transaction(async (tx) => {
+      await tx.run('SELECT pg_advisory_xact_lock(887263)')
+      await tx.run("CREATE TABLE IF NOT EXISTS trajetia_schema (version INTEGER PRIMARY KEY)")
+      if (await tx.get('SELECT version FROM trajetia_schema WHERE version = 1')) return
+      await tx.run(SCHEMA)
+      await tx.run('INSERT INTO trajetia_schema (version) VALUES (1)')
+    })
   } else {
     type = 'pglite'
     // PGlite ne crée pas les dossiers parents (ex. data/ sur une installation neuve) : on s'en charge
@@ -101,12 +123,16 @@ export async function openDb(cible, options = {}) {
     executer = async (sql, params) => { const r = await pglite.query(sql, params); return { rows: r.rows, count: r.affectedRows ?? r.rows.length } }
     fermer = () => pglite.close()
     await pglite.exec(SCHEMA)
-    return interface_(type, executer, fermer, pglite)
+    transaction = (traiter) => pglite.transaction((tx) => traiter(interface_(type, async (sql, params) => {
+      const r = await tx.query(sql, params)
+      return { rows: r.rows, count: r.affectedRows ?? r.rows.length }
+    })))
+    return interface_(type, executer, fermer, transaction)
   }
-  return interface_(type, executer, fermer)
+  return interface_(type, executer, fermer, transaction)
 }
 
-function interface_(type, executer, fermer, pglite) {
+function interface_(type, executer, fermer, transaction) {
   return {
     type,
     /** toutes les lignes */
@@ -116,6 +142,6 @@ function interface_(type, executer, fermer, pglite) {
     /** pour INSERT / UPDATE / DELETE : { count } = nombre de lignes touchées */
     run: async (sql, params = []) => { const r = await executer(sql, params); return { count: r.count, rows: r.rows } },
     close: async () => { await fermer() },
-    _pglite: pglite,
+    transaction,
   }
 }

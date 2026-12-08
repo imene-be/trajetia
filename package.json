@@ -12,14 +12,13 @@
     "test": "node --test --test-reporter=spec server/tests/*.test.js",
     "vapid": "node scripts/generate-vapid.js",
     "dev:appli": "vite",
-    "test:complet": "node scripts/e2e-complet.mjs",
-    "rapport": "node scripts/rapport.mjs",
-    "test:dev": "node scripts/e2e-dev.mjs"
+    "test:complet": "npm run build && node scripts/e2e-complet.mjs",
+    "test:dev": "node scripts/e2e-dev.mjs",
+    "test:live": "TEST_ILEVIA_LIVE=1 node --test --test-name-pattern=\"données réelles Ilévia\" server/tests/*.test.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.4.0",
     "@electric-sql/pglite": "^0.5.15",
-    "@electric-sql/pglite-socket": "^0.2.18",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
     "express": "^5.3.0",
@@ -37,9 +36,18 @@
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
     "puppeteer-core": "^25.16.0",
-    "vite": "^5.4.11"
+    "vite": "^6.4.6",
+    "@electric-sql/pglite-socket": "^0.2.18"
   },
   "engines": {
     "node": "24.x"
+  },
+  "overrides": {
+    "protobufjs-cli": {
+      "glob": "^14.0.8"
+    },
+    "puppeteer-core": {
+      "ws": "^8.23.1"
+    }
   }
 }

@@ -7,15 +7,14 @@ const NOMS = new Set(['visit', 'qr_scan', 'demo_started', 'signup', 'trip_saved'
 const UUID = /^[0-9a-f-]{16,40}$/i
 const CANAL = /^[a-z0-9_-]{1,32}$/
 
-export function creerEvenements({ db, config, userDepuisCookie }) {
+export function creerEvenements({ db, config }) {
   const router = Router()
 
   router.post('/events', rateLimit({ windowMs: 60_000, limit: 60, standardHeaders: true, legacyHeaders: false }), async (req, res) => {
     const { visitorId, name } = req.body || {}
     const channel = CANAL.test(String(req.body?.channel || '')) ? req.body.channel : 'direct'
     if (!UUID.test(String(visitorId)) || !NOMS.has(name)) return res.status(400).json({ error: 'evenement_invalide', message: 'Événement invalide.' })
-    const user = await userDepuisCookie?.(req)
-    await db.run('INSERT INTO events (visitor_id, user_id, name, channel) VALUES ($1, $2, $3, $4)', [visitorId, user?.id ?? null, name, channel])
+    await db.run('INSERT INTO events (visitor_id, name, channel) VALUES ($1, $2, $3)', [visitorId, name, channel])
     res.status(201).json({ ok: true })
   })
 
@@ -40,7 +39,7 @@ export function creerEvenements({ db, config, userDepuisCookie }) {
     const direct = await db.get(
       `SELECT COUNT(DISTINCT visitor_id)::int AS n FROM events
        WHERE name = 'visit' AND channel = 'direct' AND created_at >= $1::timestamptz
-         AND visitor_id NOT IN (SELECT visitor_id FROM events WHERE name = 'qr_scan' AND created_at >= $1::timestamptz)`, depuis)
+         AND visitor_id NOT IN (SELECT visitor_id FROM events WHERE name = 'qr_scan' AND channel NOT LIKE 'test%' AND created_at >= $1::timestamptz)`, depuis)
     res.set('cache-control', 'no-store').json({
       qr: scans.n,
       direct: direct.n,
@@ -68,7 +67,7 @@ export function creerEvenements({ db, config, userDepuisCookie }) {
       if (e.name === 'app_open' || e.name === 'visit') v.ouvertures.add(quand.toISOString().slice(0, 10))
       visiteurs.set(e.visitor_id, v)
     }
-    const parCanal = {}
+    const parCanal = Object.create(null)
     let inscrits = 0
     let inscritsActives = 0
     let actives = 0
@@ -88,10 +87,10 @@ export function creerEvenements({ db, config, userDepuisCookie }) {
       }
     }
     for (const c of Object.values(parCanal)) c.tauxConversion = c.visiteurs ? c.actives / c.visiteurs : 0
-    const nsm = (await db.get("SELECT COUNT(*)::int AS n FROM events WHERE name = 'alternative_viewed' AND created_at >= now() - interval '7 days'")).n
+    const nsm = (await db.get("SELECT COUNT(DISTINCT visitor_id)::int AS n FROM events WHERE name = 'alternative_viewed' AND channel NOT LIKE 'test%' AND created_at >= now() - interval '7 days'")).n
     const ia = await db.all('SELECT outcome, COUNT(*)::int AS n FROM ai_calls GROUP BY outcome')
     res.json({
-      northStarMetric: { description: 'Trajets perturbés pour lesquels une alternative est consultée (7 derniers jours)', valeur: nsm },
+      northStarMetric: { description: 'Navigateurs ayant consulté une alternative (7 derniers jours)', valeur: nsm },
       tauxActivation: inscrits ? inscritsActives / inscrits : null,
       tauxRetention7j: actives ? retenus / actives : null,
       conversionParCanal: parCanal,

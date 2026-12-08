@@ -5,7 +5,7 @@ const { config, db, provider, app, push } = await assembler()
 
 demarrerSurveillance({ db, provider, push }, config.monitorIntervalMin)
 
-app.listen(config.port, () => {
+app.listen(config.port, config.host, () => {
   console.log(`TrajetIA : http://localhost:${config.port}`)
   console.log(`  base de données : ${db.type === 'postgres' ? 'PostgreSQL (DATABASE_URL)' : 'PostgreSQL local intégré (' + config.databaseUrl + ')'}`)
   console.log(`  données de transport : ${provider.real ? provider.name + ' (réelles)' : 'DÉMONSTRATION (fictives)'}`)
@@ -15,5 +15,7 @@ app.listen(config.port, () => {
 
 // Les horaires se chargent en arrière-plan : le serveur répond déjà, et dit « chargement » le temps qu'il faut
 if (typeof provider.charger === 'function') {
-  provider.charger().then(() => console.log('  horaires du réseau : prêts')).catch((e) => console.error('  horaires du réseau : ÉCHEC :', e.message))
+  const recharger = () => provider.charger().catch((e) => console.error('horaires Ilévia indisponibles :', e.message))
+  recharger()
+  setInterval(recharger, 15 * 60_000).unref()
 }

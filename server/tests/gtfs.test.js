@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { creerMoteur, chercher } from '../providers/gtfs.js'
-import { minuitParis } from '../temps.js'
+import { minuitParis, origineJourGtfs, jourVise } from '../temps.js'
 
 // Réseau minimal inventé pour tester le calcul : A -(métro R1)-> B -> C -(bus R2)-> D, et un bus lent direct A -> D (R3)
 const JOUR = '20261103'
@@ -31,7 +31,7 @@ function reseau() {
 const MAINTENANT = new Date('2026-11-03T07:00:00Z') // 08:00 à Paris
 const demande = (extra = {}) => ({ origine: 'stop:alpha', destination: 'stop:delta', arriveBySec: 9 * 3600 + 30 * MIN, maintenant: MAINTENANT, ...extra })
 const epoch = (secondes) => String(Math.round(minuitParis(JOUR) / 1000) + secondes)
-const flux = (entites) => ({ entity: entites })
+const flux = (entites, at = MAINTENANT.getTime()) => ({ header: { timestamp: at / 1000 }, entity: entites })
 const retard = (tripId, depart, minutes) => ({ tripUpdate: { trip: { tripId }, stopTimeUpdate: [{ stopSequence: 1, departure: { time: epoch(depart + minutes * MIN) } }] } })
 
 test('trouve un trajet avec correspondance et des horaires cohérents', () => {
@@ -51,6 +51,16 @@ test('propose aussi un trajet différent (bus direct) comme alternative', () => 
   assert.ok(lignes.some((l) => l.includes('Bus 3')), 'le bus direct R3 doit apparaître : ' + lignes.join(' | '))
 })
 
+test('respecte les modes choisis dans le calcul et pendant une perturbation', () => {
+  const m = reseau()
+  for (const incident of [false, true]) {
+    const rep = chercher(m, demande({ modesTransport: ['bus'], incident }))
+    assert.ok(rep.journeys.length > 0)
+    assert.ok(rep.journeys.every((j) => j.legs.every((leg) => ['bus', 'marche'].includes(leg.mode))))
+  }
+  assert.equal(chercher(m, demande({ modesTransport: ['metro'] })).erreur, 'aucun_trajet')
+})
+
 test('lieu inconnu et jour sans service : erreurs claires', () => {
   const m = reseau()
   assert.equal(chercher(m, demande({ origine: 'stop:nulle part' })).erreur, 'lieu_inconnu')
@@ -58,10 +68,9 @@ test('lieu inconnu et jour sans service : erreurs claires', () => {
   assert.equal(chercher(m, demande({ arriveBySec: 6 * 3600 })).erreur, 'pas_de_service')
 })
 
-test('recherche de lieux par nom (sans accents ni majuscules) et par position', () => {
+test('recherche de lieux par nom (sans accents ni majuscules)', () => {
   const m = reseau()
   assert.equal(m.lieuxParNom('CHARL')[0].label, 'Charlie')
-  assert.equal(m.lieuxProches(50.6401, 3.0601)[0].label, 'Bravo')
 })
 
 test('recherche de lieux souple : tirets, apostrophes et ordre des mots', () => {
@@ -70,7 +79,8 @@ test('recherche de lieux souple : tirets, apostrophes et ordre des mots', () => 
   assert.equal(m.lieuxParNom('republique beaux arts')[0].label, 'République Beaux-Arts')
   assert.equal(m.lieuxParNom('flandres gare')[0].label, 'Gare Lille Flandres')
   assert.equal(m.lieuxParNom('porte d arras')[0].label, 'Porte d\'Arras')
-  assert.equal(m.lieuxParNom('republique beaux arts')[0].id, 'stop:republique beaux-arts', 'les identifiants restent inchangés')
+  assert.equal(m.lieuxParNom('republique beaux arts')[0].id, 'station:X')
+  assert.deepEqual(m.resoudre('stop:republique beaux-arts'), m.resoudre('station:X'))
   assert.equal(m.lieuxParNom('--').length, 0)
 })
 
@@ -108,7 +118,8 @@ test('incident simulé : les horaires restent ceux du réseau, un retard appara�
   assert.equal(r.simulated, true)
   const habituel = r.journeys[0]
   assert.equal(habituel.habitual, true)
-  assert.match(habituel.disruptions[0].message, /Incident simulé/)
+  assert.match(habituel.disruptions[0].message, /Simulation/)
+  assert.equal(r.realtime, false)
   assert.ok(habituel.disruptions[0].delayMin >= 15)
   assert.ok(habituel.arrivalMin > r.journeys[1].arrivalMin - 60)
 })
@@ -118,8 +129,95 @@ test('sans temps réel, pas de fausse perturbation', () => {
   assert.ok(!r.journeys.some((j) => j.disruptions.length))
 })
 
+function courseUnique() {
+  return creerMoteur({
+    stops: 'stop_id,stop_name,stop_lat,stop_lon\nA,Alpha,50.630,3.060\nD,Delta,50.660,3.060',
+    routes: 'route_id,route_short_name,route_type\nM1,1,1',
+    trips: 'route_id,service_id,trip_id,trip_headsign\nM1,S1,C,Delta',
+    stop_times: 'trip_id,arrival_time,departure_time,stop_id,stop_sequence\nC,09:00:00,09:00:00,A,1\nC,09:10:00,09:10:00,D,2',
+    calendar_dates: 'service_id,date,exception_type\nS1,20261103,1',
+    calendar: null,
+  })
+}
+
+test('course supprimée sans alternative : aucune ETA ni trajet disponible', () => {
+  const r = chercher(courseUnique(), demande({ tempsReel: flux([{ tripUpdate: { trip: { tripId: 'C', scheduleRelationship: 3 } } }]) }))
+  assert.equal(r.journeys.length, 1)
+  assert.equal(r.journeys[0].availability, 'unavailable')
+  assert.equal(r.journeys[0].arrivalMin, null)
+  assert.equal(r.journeys[0].arrivalAt, null)
+  assert.equal(r.journeys[0].disruptions[0].effect, 'NO_SERVICE')
+  assert.equal(r.journeys[0].disruptions[0].source, 'realtime')
+})
+
+test('interdit la montée ou la descente à un arrêt non desservi', () => {
+  for (const stopId of ['A', 'D']) {
+    const tempsReel = flux([{ tripUpdate: { trip: { tripId: 'C' }, stopTimeUpdate: [{ stopId, scheduleRelationship: 1 }] } }])
+    const r = chercher(courseUnique(), demande({ tempsReel }))
+    assert.equal(r.journeys.length, 1)
+    assert.equal(r.journeys[0].availability, 'unavailable')
+    assert.equal(r.journeys[0].disruptions[0].effect, 'STOP_SKIPPED')
+  }
+})
+
+test('retard relatif et heure absolue au terminus', () => {
+  for (const arret of [{ stopId: 'A', departure: { delay: 600 } }, { stopSequence: 2, arrival: { time: epoch(9 * 3600 + 20 * MIN) } }]) {
+    const tempsReel = flux([{ tripUpdate: { trip: { tripId: 'C' }, stopTimeUpdate: [arret] } }])
+    const r = chercher(courseUnique(), demande({ tempsReel }))
+    assert.equal(r.journeys[0].arrivalMin, 9 * 60 + 20)
+    assert.equal(r.journeys[0].availability, 'available')
+    assert.equal(r.realtime, true)
+  }
+})
+
+test('propose une course retardée que son horaire théorique ferait déjà partir', () => {
+  const maintenant = new Date('2026-11-03T08:05:00Z')
+  const maj = { tripUpdate: { trip: { tripId: 'C' }, stopTimeUpdate: [{ stopSequence: 1, departure: { delay: 600 } }] } }
+  const r = chercher(courseUnique(), demande({ tempsReel: flux([maj], maintenant.getTime()), maintenant, mode: 'departure' }))
+  assert.equal(r.journeys[0].departureMin, 9 * 60 + 10)
+  assert.equal(r.journeys[0].timing, 'estimated')
+  assert.equal(r.journeys[0].availability, 'available')
+})
+
+test('flux vide, périmé, autre jour et horaires incohérents restent théoriques', () => {
+  const annulation = { tripUpdate: { trip: { tripId: 'C', scheduleRelationship: 3 } } }
+  const autreJour = { tripUpdate: { trip: { ...annulation.tripUpdate.trip, startDate: '20261104' } } }
+  const incoherent = { tripUpdate: { trip: { tripId: 'C' }, stopTimeUpdate: [{ stopSequence: 2, arrival: { time: epoch(8 * 3600) } }] } }
+  for (const tempsReel of [flux([]), flux([annulation], MAINTENANT.getTime() - 91_000), flux([autreJour]), flux([incoherent])]) {
+    const r = chercher(courseUnique(), demande({ tempsReel }))
+    assert.equal(r.realtime, false)
+    assert.equal(r.journeys[0].timing, 'planned')
+    assert.equal(r.journeys[0].reliability, 'unknown')
+    assert.equal(r.journeys[0].arrivalMin, 9 * 60 + 10)
+  }
+})
+
+test('les stations homonymes ne sont pas regroupées et le favori ambigu est reconnu', () => {
+  const m = creerMoteur({
+    stops: 'stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station,stop_desc\nS1,Place,50.63,3.06,1,,Place 59000 Lille\nA,Place,50.63,3.06,0,S1,\nS2,Place,50.66,3.06,1,,Place 59200 Tourcoing\nB,Place,50.66,3.06,0,S2,',
+    routes: 'route_id,route_short_name,route_type', trips: 'route_id,service_id,trip_id',
+    stop_times: 'trip_id,arrival_time,departure_time,stop_id,stop_sequence',
+    calendar: null, calendar_dates: null,
+  })
+  const lieux = m.lieuxParNom('place')
+  assert.deepEqual(lieux.map((l) => l.id), ['station:S1', 'station:S2'])
+  assert.deepEqual(lieux.map((l) => l.detail), ['59000 Lille', '59200 Tourcoing'])
+  assert.equal(m.resoudre('station:S1').acces.length, 1)
+  assert.equal(m.resoudre('stop:place').ambigu, true)
+})
+
+test('jour civil et origine du service GTFS autour des changements d’heure', () => {
+  assert.equal(new Date(minuitParis('20260329')).toISOString(), '2026-03-28T23:00:00.000Z')
+  assert.equal(new Date(origineJourGtfs('20260329')).toISOString(), '2026-03-28T22:00:00.000Z')
+  assert.equal(new Date(minuitParis('20261025')).toISOString(), '2026-10-24T22:00:00.000Z')
+  assert.equal(new Date(origineJourGtfs('20261025')).toISOString(), '2026-10-24T23:00:00.000Z')
+  assert.equal(jourVise(2 * 3600 + 30 * MIN, new Date('2026-03-28T22:00:00Z'), { date: '2026-03-29' }), null)
+  const apresBascule = jourVise(2 * 3600 + 30 * MIN, new Date('2026-10-25T00:45:00Z'), { date: '2026-10-25' })
+  assert.equal(new Date(apresBascule.origineMs + apresBascule.cibleSec * 1000).toISOString(), '2026-10-25T01:30:00.000Z')
+})
+
 // ---- Données RÉELLES Ilévia (nécessite Internet la première fois ; ensuite le fichier est en cache dans data/gtfs)
-test('données réelles Ilévia : Gare Lille Flandres → Euratechnologies, avec le temps réel du moment (nécessite Internet)', async (t) => {
+test('données réelles Ilévia : calcul Gare Lille Flandres → Euratechnologies', { skip: process.env.TEST_ILEVIA_LIVE !== '1' }, async (t) => {
   const { creerIlevia } = await import('../providers/gtfs.js')
   const p = creerIlevia({}, { log: () => {} })
   try { await p.charger() } catch (e) { return t.skip('horaires indisponibles : ' + e.message) }

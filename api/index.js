@@ -1,28 +1,27 @@
-// Point d'entrée Vercel (fonction serverless). Toutes les routes /api/* arrivent ici (voir vercel.json).
-// Au premier appel d'une instance (« démarrage à froid ») : connexion à la base puis chargement des horaires du réseau.
+// Toutes les routes /api sont traitées par Express, y compris au démarrage à froid.
 import { assembler } from '../server/serveur.js'
 
-let pret = null
+let instance
 
 function demarrer() {
-  if (!pret) {
-    pret = (async () => {
-      const s = await assembler()
-      if (typeof s.provider.charger === 'function') await s.provider.charger()
-      return s.app
-    })().catch((e) => { pret = null; throw e }) // en cas d'échec, le prochain appel réessaie
+  if (!instance) {
+    instance = assembler().catch((e) => { instance = null; throw e })
   }
-  return pret
+  return instance
 }
 
 export default async function handler(req, res) {
   try {
-    const app = await demarrer()
+    const { app, provider } = await demarrer()
+    // La session et les réglages restent indépendants de la disponibilité des horaires.
+    if (/^\/api\/(places|journeys|departures|cron\/surveillance)(?:[/?]|$)/.test(req.url)) {
+      await provider.charger().catch((e) => console.error('horaires Ilévia :', e.message))
+    }
     return app(req, res)
   } catch (e) {
-    console.error('démarrage impossible :', e)
+    console.error('démarrage impossible :', e.message)
     res.statusCode = 503
     res.setHeader('content-type', 'application/json')
-    res.end(JSON.stringify({ error: 'demarrage_impossible', message: 'Le service démarre ou est indisponible, réessayez dans un instant.' }))
+    res.end(JSON.stringify({ error: 'demarrage_impossible', message: 'TrajetIA est temporairement indisponible.' }))
   }
 }

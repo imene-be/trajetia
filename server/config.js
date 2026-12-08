@@ -6,6 +6,7 @@ export function loadConfig(overrides = {}) {
   const config = {
     isProd,
     port: Number(process.env.PORT || 3001),
+    host: process.env.HOST || (isProd ? '0.0.0.0' : '127.0.0.1'),
     // PostgreSQL : DATABASE_URL (ou POSTGRES_URL fournie par Vercel/Neon). Sans adresse : PostgreSQL local intégré (PGlite) dans data/pgdata
     databaseUrl: process.env.DATABASE_URL || process.env.POSTGRES_URL || process.env.DB_PATH || 'data/pgdata',
     // Dossier où télécharger les horaires (sur Vercel seul /tmp est inscriptible)
@@ -15,14 +16,9 @@ export function loadConfig(overrides = {}) {
     jwtSecret: process.env.JWT_SECRET || (isProd ? '' : 'dev-only-secret-change-me-please-0123456789'),
     bcryptCost: Number(process.env.BCRYPT_COST || 12),
     // Origines autorisées pour les requêtes qui modifient des données (protection CSRF en plus du cookie SameSite)
-    allowedOrigins: (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://localhost:3001').split(',').map((s) => s.trim()).filter(Boolean),
+    allowedOrigins: (process.env.ALLOWED_ORIGINS || (isProd ? '' : 'http://localhost:5173,http://localhost:3001')).split(',').map((s) => s.trim()).filter(Boolean),
     trustProxy: process.env.TRUST_PROXY === '1',
-    // Données de transport
-    navitiaToken: process.env.NAVITIA_TOKEN || '',
-    navitiaBase: process.env.NAVITIA_BASE || 'https://api.navitia.io/v1',
-    navitiaCoverage: process.env.NAVITIA_COVERAGE || 'sncf',
-    // Données de démonstration : autorisées par défaut en développement, interdites en production
-    allowDemoData: process.env.ALLOW_DEMO_DATA ? process.env.ALLOW_DEMO_DATA === 'true' : !isProd,
+    simulationEnabled: !isProd && process.env.ENABLE_SIMULATION === 'true',
     // IA de recommandation. Deux façons de la brancher :
     //  - un service compatible « OpenAI » (Groq, Gemini, OpenRouter, Ollama sur votre ordinateur…) : AI_BASE_URL + AI_MODEL (+ AI_API_KEY),
     //    plusieurs ont une offre GRATUITE ;
@@ -34,6 +30,7 @@ export function loadConfig(overrides = {}) {
     aiModels: (process.env.AI_MODEL || (process.env.AI_BASE_URL ? '' : 'claude-haiku-5-5')).split(',').map((m) => m.trim()).filter(Boolean),
     aiModel: (process.env.AI_MODEL || (process.env.AI_BASE_URL ? '' : 'claude-haiku-5-5')).split(',')[0].trim(),
     aiTimeoutMs: Number(process.env.AI_TIMEOUT_MS || 3000),
+    aiBudgetMinute: 30,
     // Notifications web push (générées avec `npm run vapid`)
     vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',
     vapidPrivateKey: process.env.VAPID_PRIVATE_KEY || '',
@@ -47,8 +44,19 @@ export function loadConfig(overrides = {}) {
     adminToken: process.env.ADMIN_TOKEN || '',
     ...overrides,
   }
-  if (isProd && config.jwtSecret.length < 32) {
+  if (config.isProd && config.jwtSecret.length < 32) {
     throw new Error('JWT_SECRET (32 caractères minimum) est obligatoire en production')
   }
+  for (const [valeur, min, max] of [
+    ['port', 0, 65535], ['bcryptCost', 4, 15], ['aiTimeoutMs', 1, 12000], ['monitorIntervalMin', 0.05, 1440],
+  ]) {
+    if (!Number.isFinite(config[valeur]) || config[valeur] < min || config[valeur] > max) {
+      throw new Error(`Configuration numérique invalide pour ${valeur}.`)
+    }
+  }
+  if (config.aiBaseUrl && !/^https?:$/.test(new URL(config.aiBaseUrl).protocol)) {
+    throw new Error('AI_BASE_URL doit utiliser HTTP ou HTTPS.')
+  }
+  if (Number.isNaN(Date.parse(config.statsDepuis))) throw new Error('STATS_DEPUIS doit être une date valide.')
   return config
 }

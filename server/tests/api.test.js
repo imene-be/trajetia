@@ -4,8 +4,7 @@ import assert from 'node:assert/strict'
 import { loadConfig } from '../config.js'
 import { openDb } from '../db.js'
 import { creerApp } from '../app.js'
-import { creerDemo } from '../providers/demo.js'
-import { transformerTrajet, indexerPerturbations } from '../providers/navitia.js'
+import { creerDemo } from './fixtures/demo.js'
 import { fraicheurIlevia } from '../providers/ilevia.js'
 import { surveillerUneFois } from '../monitor.js'
 import { verifierRecommandation, nettoyerDemande, recommandationLocale } from '../ai.js'
@@ -56,7 +55,8 @@ async function demarrer(options = {}) {
 }
 
 const MDP = 'un-mot-de-passe-solide'
-const trajetValide = { name: 'Domicile → Travail', from: { label: 'Lille Flandres', id: 'demo:lille-flandres' }, to: { label: 'Euratechnologies', id: 'demo:euratechnologies' }, arriveBy: '09:00' }
+const CLES_PUSH = { p256dh: Buffer.alloc(65, 1).toString('base64url'), auth: Buffer.alloc(16, 1).toString('base64url') }
+const trajetValide = { name: 'Domicile → Travail', from: { label: 'Lille Flandres', id: 'demo:lille-flandres' }, to: { label: 'Euratechnologies', id: 'demo:euratechnologies' }, arriveBy: '09:00', alertsOn: true }
 
 // ---------------------------------------------------------------- comptes
 
@@ -137,6 +137,7 @@ test('préférences, export et suppression du compte (RGPD)', async () => {
   const prefs = await a('PUT', '/me/prefs', { priorite: 'confort', moinsMarche: true, position: true, intrus: 'x' })
   assert.equal(prefs.data.prefs.priorite, 'confort')
   assert.equal(prefs.data.prefs.intrus, undefined)
+  assert.equal(prefs.data.prefs.position, undefined)
   await a('POST', '/trips', trajetValide)
 
   const exportation = await a('GET', '/me/export')
@@ -199,6 +200,7 @@ test('itinéraires : la source est toujours indiquée, la démo est marquée non
   assert.ok(r.data.journeys.length >= 3)
   assert.equal((await a('GET', '/journeys?from=a&to=b&arrive=9h')).status, 400)
   assert.equal((await a('GET', '/places?q=a')).status, 400)
+  assert.equal((await a('GET', '/places?lat=50.636&lon=3.068')).status, 400)
   await s.fermer()
 })
 
@@ -210,26 +212,7 @@ test('sans source de données configurée : erreur claire, jamais de fausses don
   await s.fermer()
 })
 
-test('Navitia : transformation d’un trajet (exemple écrit d’après la documentation, non officiel)', () => {
-  const perturbations = indexerPerturbations([{ id: 'd1', severity: { effect: 'SIGNIFICANT_DELAYS', name: 'retards importants' }, messages: [{ text: 'Incident' }] }])
-  const trajet = transformerTrajet({
-    duration: 1680, departure_date_time: '20261103T082600', arrival_date_time: '20261103T085400', nb_transfers: 1,
-    sections: [
-      { type: 'street_network', duration: 360 },
-      { type: 'public_transport', duration: 600, display_informations: { commercial_mode: 'Metro', physical_mode: 'physical_mode:Metro', label: '2', direction: 'CH Dron', network: 'Ilévia' }, to: { name: 'République' }, links: [{ type: 'disruption', id: 'd1' }] },
-      { type: 'transfer', duration: 120 },
-      { type: 'public_transport', duration: 600, display_informations: { commercial_mode: 'Tramway', physical_mode: 'physical_mode:Tramway', label: 'T' }, to: { name: 'Euratechnologies' } },
-    ],
-  }, 0, perturbations)
-  assert.equal(trajet.arrivalMin, 8 * 60 + 54)
-  assert.equal(trajet.durationMin, 28)
-  assert.equal(trajet.transfers, 1)
-  assert.deepEqual(trajet.legs.map((l) => l.mode), ['marche', 'metro', 'marche', 'tram'])
-  assert.equal(trajet.reliability, 'low')
-  assert.equal(trajet.operator, 'Ilévia')
-})
-
-test('données réelles Ilévia : mesure de la fraîcheur du flux temps réel (nécessite Internet)', async (t) => {
+test('données réelles Ilévia : mesure de la fraîcheur du flux temps réel', { skip: process.env.TEST_ILEVIA_LIVE !== '1' }, async (t) => {
   let f
   try { f = await fraicheurIlevia() } catch (e) { return t.skip('hors ligne : ' + e.message) }
   assert.ok(f.entites > 0)
@@ -336,7 +319,7 @@ test('notifications : abonnement, surveillance, alerte envoyée une seule fois',
   await a('POST', '/auth/register', { email: 'p@p.fr', password: MDP })
   await a('POST', '/trips', trajetValide)
   assert.equal((await a('POST', '/push/subscribe', { subscription: { endpoint: 'http://non-https', keys: { p256dh: 'a', auth: 'b' } } })).status, 400)
-  assert.equal((await a('POST', '/push/subscribe', { subscription: { endpoint: 'https://push.example/abc', keys: { p256dh: 'k', auth: 'a' } } })).status, 201)
+  assert.equal((await a('POST', '/push/subscribe', { subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: CLES_PUSH } })).status, 201)
 
   const maintenant = new Date('2026-11-03T07:30:00Z') // 08:30 à Paris, arrivée voulue 09:00
   const un = await surveillerUneFois({ db: s.db, provider: reel, push: s.push, maintenant })
@@ -360,7 +343,7 @@ test('notification de test : envoyée aux appareils abonnés, réservée aux uti
   assert.equal((await a('POST', '/push/test')).status, 401)
   await a('POST', '/auth/register', { email: 't@t.fr', password: MDP })
   assert.equal((await a('POST', '/push/test')).data.envoyes, 0)
-  await a('POST', '/push/subscribe', { subscription: { endpoint: 'https://push.example/xyz', keys: { p256dh: 'k', auth: 'a' } } })
+  await a('POST', '/push/subscribe', { subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/xyz', keys: CLES_PUSH } })
   assert.equal((await a('POST', '/push/test')).data.envoyes, 1)
   assert.match(envois[0].title, /test/)
   await s.fermer()

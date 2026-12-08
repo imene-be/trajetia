@@ -1,113 +1,125 @@
-// Éléments d'interface qui parlent au serveur : choix d'un lieu, fenêtre de compte, bandeau de source.
+import React, { useEffect, useId, useRef, useState } from 'react'
 import { Icone } from './Icones.jsx'
-import React, { useEffect, useId, useState } from 'react'
 import { api } from './api.js'
 
-// ---------- Champ de lieu avec suggestions (les lieux viennent de l'API : arrêts Ilévia + Base Adresse Nationale) ----------
-// Comparaison souple : sans accents, tirets ni apostrophes (« Republique Beaux Arts » = « République Beaux-Arts »)
-const cle = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-
-export function ChampLieu({ etiquette, lieu, onChoisir, onPosition }) {
+export function ChampLieu({ etiquette, lieu, onChoisir, arretsSeulement = false }) {
   const [texte, setTexte] = useState(lieu?.label || '')
   const [options, setOptions] = useState([])
-  const [etat, setEtat] = useState('') // '' | 'recherche' | 'aucun' | 'erreur'
+  const [etat, setEtat] = useState('')
   const [ouvert, setOuvert] = useState(false)
-  const [actif, setActif] = useState(0) // suggestion surlignée (clavier)
+  const [actif, setActif] = useState(-1)
+  const libelleSelection = useRef(lieu?.label)
   const idListe = useId()
   const idChamp = useId()
 
-  // Quand un lieu est choisi (par l'utilisateur, la position, l'inversion ou un trajet enregistré), le champ affiche son nom
-  useEffect(() => { if (lieu?.label) setTexte(lieu.label) }, [lieu?.id, lieu?.label])
+  useEffect(() => {
+    const precedent = libelleSelection.current
+    libelleSelection.current = lieu?.label
+    if (lieu?.label) setTexte(lieu.label)
+    else setTexte((valeur) => valeur === precedent ? '' : valeur)
+  }, [lieu?.id, lieu?.label])
 
   const choisir = (o) => {
     setTexte(o.label)
     setOptions([])
     setOuvert(false)
     setEtat('')
-    onChoisir({ id: o.id, label: o.label, lat: o.lat, lon: o.lon })
+    onChoisir(o)
   }
 
-  // Suggestions : on interroge l'API dès 2 caractères (sauf si le texte est déjà le lieu choisi)
   useEffect(() => {
     const q = texte.trim()
-    if (q.length < 2 || (lieu && texte === lieu.label)) { setOptions([]); setEtat(''); return undefined }
-    let encours = true
+    if (!ouvert || q.length < 2 || texte === lieu?.label) return undefined
+    const controle = new AbortController()
     setEtat('recherche')
-    const minuteur = setTimeout(() => {
-      api.lieux(q).then((r) => {
-        if (!encours) return
-        setOptions(r.places)
-        setActif(0)
-        setEtat(r.places.length ? '' : 'aucun')
-        // Le texte tapé correspond exactement à une suggestion : elle est retenue sans avoir à cliquer
-        const exact = !lieu && r.places.find((o) => cle(o.label) === cle(q))
-        if (exact) onChoisir({ id: exact.id, label: exact.label, lat: exact.lat, lon: exact.lon })
-      }).catch(() => { if (encours) { setOptions([]); setEtat('erreur') } })
+    const minuteur = setTimeout(async () => {
+      try {
+        const r = await api.lieux(q, controle.signal, arretsSeulement)
+        if (controle.signal.aborted) return
+        const candidats = arretsSeulement ? r.places.filter((p) => p.type === 'stop_area') : r.places
+        setOptions(candidats)
+        setActif(-1)
+        setEtat(candidats.length ? '' : 'aucun')
+      } catch {
+        if (!controle.signal.aborted) { setOptions([]); setEtat('erreur') }
+      }
     }, 250)
-    return () => { encours = false; clearTimeout(minuteur) }
-  }, [texte])
+    return () => { controle.abort(); clearTimeout(minuteur) }
+  }, [texte, ouvert, lieu?.label, arretsSeulement])
 
   const changer = (valeur) => {
-    setTexte(valeur)
-    setOuvert(true)
-    // Le texte ne correspond plus au lieu choisi : on oublie ce lieu (sinon la recherche utiliserait l'ancien en silence)
+    setTexte(valeur); setOuvert(true); setActif(-1); setOptions([]); setEtat('')
     if (lieu && valeur !== lieu.label) onChoisir(null)
   }
 
+  const montrer = ouvert && texte.trim().length >= 2 && texte !== lieu?.label
+  const listeVisible = montrer && options.length > 0
+  const idOption = (i) => idListe + '-' + i
+
   const clavier = (e) => {
-    if (!options.length) return
-    if (e.key === 'ArrowDown') { e.preventDefault(); setOuvert(true); setActif((i) => (i + 1) % options.length) }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setActif((i) => (i - 1 + options.length) % options.length) }
-    else if (e.key === 'Enter') { e.preventDefault(); choisir(options[actif] || options[0]) }
-    else if (e.key === 'Escape') setOuvert(false)
+    if (e.key === 'Escape' && montrer) {
+      e.preventDefault(); setOuvert(false); setActif(-1)
+      return
+    }
+    if (!listeVisible) return
+    if (e.key === 'ArrowDown') { e.preventDefault(); setActif((i) => (i + 1) % options.length) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActif((i) => i <= 0 ? options.length - 1 : i - 1) }
+    else if (e.key === 'Enter' && actif >= 0) { e.preventDefault(); choisir(options[actif]) }
   }
 
-  // En quittant le champ sans avoir cliqué : la meilleure suggestion est retenue (le champ affiche son nom)
-  const quitter = () => {
-    setOuvert(false)
-    if (!lieu && options.length) choisir(options[0])
-  }
-
-  const montrer = ouvert && texte.trim().length >= 2 && !(lieu && texte === lieu.label)
+  useEffect(() => {
+    if (listeVisible && actif >= 0) document.getElementById(idOption(actif))?.scrollIntoView({ block: 'nearest' })
+  }, [actif, listeVisible])
 
   return (
     <div className="champ champ-lieu">
       <small><label htmlFor={idChamp}>{etiquette}</label></small>
-      <span className="champ-ligne">
-        <input
-          id={idChamp} value={texte} placeholder="Saisissez un arrêt ou une adresse" autoComplete="off"
-          role="combobox" aria-expanded={montrer && options.length > 0} aria-controls={idListe} aria-autocomplete="list"
-          onChange={(e) => changer(e.target.value)} onFocus={(e) => { e.target.select(); setOuvert(true) }} onBlur={quitter} onKeyDown={clavier}
-        />
-        {onPosition && <button type="button" className="mini-bouton" onClick={onPosition} aria-label="Utiliser ma position"><Icone nom="locate" taille={18} /></button>}
-      </span>
-      {montrer && options.length > 0 && (
-        <ul className="suggestions" role="listbox" id={idListe}>
+      <input
+        id={idChamp} value={texte} placeholder={arretsSeulement ? 'Saisissez un arrêt Ilévia' : 'Arrêt ou adresse'} autoComplete="off"
+        role="combobox" aria-expanded={listeVisible} aria-controls={listeVisible ? idListe : undefined}
+        aria-activedescendant={listeVisible && actif >= 0 ? idOption(actif) : undefined} aria-autocomplete="list"
+        onChange={(e) => changer(e.target.value)} onFocus={(e) => { e.target.select(); setOuvert(true) }}
+        onBlur={() => { setOuvert(false); setActif(-1) }} onKeyDown={clavier}
+      />
+      {listeVisible && (
+        <ul className="suggestions" role="listbox" id={idListe} aria-label={etiquette}>
           {options.map((o, i) => (
-            <li key={o.id} role="option" aria-selected={i === actif}>
-              {/* onMouseDown : choisir avant que le champ ne perde le focus */}
-              <button type="button" className={i === actif ? 'actif' : ''} onMouseDown={(e) => { e.preventDefault(); choisir(o) }}>
-                <Icone nom={o.type === 'address' ? 'pin' : 'bus'} taille={15} />
-                <span>{o.label}</span>
-                <small>{o.type === 'address' ? 'Adresse' : 'Arrêt'}</small>
-              </button>
+            <li className={i === actif ? 'actif' : ''} key={o.id} role="option" id={idOption(i)} aria-selected={i === actif}
+              onPointerDown={(e) => e.preventDefault()} onClick={() => choisir(o)}>
+              <Icone nom={o.type === 'address' ? 'pin' : 'bus'} taille={16} />
+              <span>{o.label}{o.detail && <small>{o.detail}</small>}</span>
+              <small>{o.type === 'address' ? 'Adresse' : 'Arrêt'}</small>
             </li>
           ))}
         </ul>
       )}
-      {montrer && etat === 'aucun' && <div className="suggestions vide">Aucun arrêt ni adresse trouvé dans la métropole lilloise.</div>}
-      {montrer && etat === 'erreur' && <div className="suggestions vide">Suggestions indisponibles pour le moment.</div>}
+      <span className="sr-only" role="status">{montrer && options.length ? options.length + ' suggestions disponibles.' : ''}</span>
+      {montrer && etat === 'aucun' && <div className="suggestions vide" role="status">Aucun lieu dans la zone desservie. Essayez un autre nom.</div>}
+      {montrer && etat === 'erreur' && <div className="suggestions vide" role="status">Suggestions indisponibles. Réessayez dans un instant.</div>}
     </div>
   )
 }
 
-// ---------- Fenêtre : connexion / inscription ----------
 export function FeuilleCompte({ onFermer, onConnecte, message }) {
   const [mode, setMode] = useState('inscription')
   const [email, setEmail] = useState('')
   const [motDePasse, setMotDePasse] = useState('')
   const [erreur, setErreur] = useState('')
   const [attente, setAttente] = useState(false)
+  const dialogue = useRef(null)
+  const champEmail = useRef(null)
+  const titre = useId()
+
+  useEffect(() => {
+    const precedent = document.activeElement
+    const fenetre = dialogue.current
+    fenetre.showModal()
+    champEmail.current.focus()
+    return () => {
+      fenetre.close()
+      precedent?.focus()
+    }
+  }, [])
 
   const envoyer = async (e) => {
     e.preventDefault()
@@ -115,7 +127,7 @@ export function FeuilleCompte({ onFermer, onConnecte, message }) {
     setAttente(true)
     try {
       const rep = mode === 'inscription' ? await api.inscription(email, motDePasse) : await api.connexion(email, motDePasse)
-      onConnecte(rep.user, mode === 'inscription')
+      await onConnecte(rep.user, mode === 'inscription')
     } catch (err) {
       setErreur(err.message)
     } finally {
@@ -124,18 +136,19 @@ export function FeuilleCompte({ onFermer, onConnecte, message }) {
   }
 
   return (
-    <div className="voile" role="dialog" aria-modal="true" aria-label="Compte TrajetIA">
+    <dialog ref={dialogue} className="dialogue-compte" aria-labelledby={titre} onCancel={(e) => { e.preventDefault(); if (!attente) onFermer() }}>
       <form className="feuille" onSubmit={envoyer}>
-        <button type="button" className="fermer" onClick={onFermer} aria-label="Fermer"><Icone nom="x" taille={16} /></button>
-        <h2>{mode === 'inscription' ? 'Créer mon compte' : 'Me connecter'}</h2>
-        <p className="sous-titre sans-limite">{message || 'Une adresse e-mail suffit pour enregistrer vos trajets et recevoir des alertes.'}</p>
+        <button type="button" className="fermer" onClick={onFermer} disabled={attente} aria-label="Fermer"><Icone nom="x" taille={16} /></button>
+        <h2 id={titre}>{mode === 'inscription' ? 'Créer mon compte' : 'Me connecter'}</h2>
+        <p className="sous-titre sans-limite">{message || 'Retrouvez vos favoris sur vos appareils et gérez vos alertes.'}</p>
         <label className="champ">
           <small>Adresse e-mail</small>
-          <input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+          <input ref={champEmail} type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
         </label>
         <label className="champ">
-          <small>Mot de passe (10 caractères minimum)</small>
-          <input type="password" autoComplete={mode === 'inscription' ? 'new-password' : 'current-password'} required minLength={10} value={motDePasse} onChange={(e) => setMotDePasse(e.target.value)} />
+          <small>Mot de passe {mode === 'inscription' ? '(10 caractères minimum)' : ''}</small>
+          <input type="password" autoComplete={mode === 'inscription' ? 'new-password' : 'current-password'} required
+            minLength={mode === 'inscription' ? 10 : undefined} value={motDePasse} onChange={(e) => setMotDePasse(e.target.value)} />
         </label>
         {erreur && <div className="note orange" role="alert">{erreur}</div>}
         <button className="bouton-principal large" disabled={attente}>{attente ? 'Un instant…' : mode === 'inscription' ? 'Créer mon compte' : 'Me connecter'}</button>
@@ -143,29 +156,17 @@ export function FeuilleCompte({ onFermer, onConnecte, message }) {
           {mode === 'inscription' ? 'J’ai déjà un compte' : 'Pas encore de compte ? S’inscrire'}
         </button>
       </form>
-    </div>
+    </dialog>
   )
 }
 
-// ---------- Bandeau : d'où viennent les données ----------
-//  sante : undefined = on vérifie, null = le serveur ne répond pas, sinon { source: { name, real, ready, error } | null }
-export function BandeauSource({ sante }) {
+export function BandeauSource({ sante, reessayer }) {
   if (sante === undefined) return null
-  if (sante === null) {
-    return <div className="bandeau-source rouge" role="alert"><Icone nom="alertCircle" taille={15} /> Le serveur TrajetIA ne répond pas. Lancez-le avec « npm run dev » dans le dossier trajetia, puis rechargez la page.</div>
+  const source = sante?.source
+  if (!source || (source.ready === false && source.error)) {
+    return <div className="bandeau-source rouge" role="alert">Les horaires Ilévia sont temporairement indisponibles. <button className="lien" onClick={reessayer}>Réessayer</button></div>
   }
-  const source = sante.source
-  if (!source) {
-    return <div className="bandeau-source rouge" role="alert"><Icone nom="alertCircle" taille={15} /> Aucune source de données de transport n’est active sur le serveur.</div>
-  }
-  if (source.ready === false) {
-    return <div className="bandeau-source" role="status"><Icone nom="clock" taille={15} /> Chargement des horaires du réseau {source.name}… quelques secondes.</div>
-  }
-  if (source.error) {
-    return <div className="bandeau-source rouge" role="alert"><Icone nom="alertCircle" taille={15} /> Horaires indisponibles : {source.error}</div>
-  }
-  if (!source.real) {
-    return <div className="bandeau-source" role="status"><Icone nom="flask" taille={15} /> Données de démonstration (fictives). Pas de transport réel.</div>
-  }
-  return <div className="bandeau-source ok" role="status"><Icone nom="checkCircle" taille={15} /> Données réelles : {source.name}. Horaires officiels et temps réel.</div>
+  if (source.ready === false) return <div className="bandeau-source" role="status"><Icone nom="clock" taille={16} /> Les horaires Ilévia se chargent.</div>
+  if (!source.real) return <div className="bandeau-source" role="status">Environnement de test · données fictives</div>
+  return null
 }

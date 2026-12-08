@@ -21,8 +21,9 @@ export function creerApp({ db, config, provider, claude, pushSender, fraicheur }
   app.disable('x-powered-by')
   // Les tuiles de la carte viennent d'OpenStreetMap : on autorise uniquement ces images en plus des nôtres
   app.use(helmet({
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     contentSecurityPolicy: {
-      directives: { ...helmet.contentSecurityPolicy.getDefaultDirectives(), 'img-src': ["'self'", 'data:', 'https://*.tile.openstreetmap.org'] },
+      directives: { ...helmet.contentSecurityPolicy.getDefaultDirectives(), 'img-src': ["'self'", 'data:', 'https://tile.openstreetmap.org'] },
     },
   }))
   app.use(express.json({ limit: '50kb' }))
@@ -34,6 +35,7 @@ export function creerApp({ db, config, provider, claude, pushSender, fraicheur }
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next()
     const origine = req.get('origin')
     const localEnDev = !config.isProd && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origine || '')
+    if (!origine && req.get('sec-fetch-site') === 'cross-site') return res.status(403).json({ error: 'origine_refusee', message: 'Origine non autorisée.' })
     if (origine && !localEnDev && !config.allowedOrigins.includes(origine) && origine !== `${req.protocol}://${req.get('host')}`) {
       return res.status(403).json({ error: 'origine_refusee', message: 'Origine non autorisée.' })
     }
@@ -48,7 +50,8 @@ export function creerApp({ db, config, provider, claude, pushSender, fraicheur }
   const api = express.Router()
   api.get('/health', (_req, res) => res.json({
     ok: true,
-    source: provider ? { name: provider.name, real: provider.real, ready: provider.ready !== false, error: provider.error || null } : null,
+    source: provider ? { name: provider.name, real: provider.real, ready: provider.ready !== false, error: Boolean(provider.error) } : null,
+    simulation: Boolean(config.simulationEnabled),
     ia: config.aiEnabled || Boolean(claude),
     recommandation: config.aiEnabled || claude ? 'ia' : 'regles',
     iaModele: config.aiEnabled ? (config.aiBaseUrl ? `${new URL(config.aiBaseUrl).host} · ${config.aiModel}` : `Claude · ${config.aiModel}`) : null,
@@ -60,21 +63,24 @@ export function creerApp({ db, config, provider, claude, pushSender, fraicheur }
     res.json({ user: u ? { id: u.id, email: u.email, prefs: nettoyerPrefs(JSON.parse(u.prefs_json || '{}')) } : null })
   })
   // Surveillance déclenchée de l'extérieur (Vercel n'a pas de minuteur permanent) : protégée par CRON_SECRET
-  api.get('/cron/surveillance', async (req, res) => {
+  const surveillance = async (req, res) => {
     const fourni = Buffer.from(String(req.get('authorization') || '').replace(/^Bearer /, ''))
     const attendu = Buffer.from(config.cronSecret || '')
     if (!attendu.length || fourni.length !== attendu.length || !crypto.timingSafeEqual(fourni, attendu)) {
       return res.status(401).json({ error: 'non_autorise', message: 'Accès refusé.' })
     }
-    res.json(await surveillerUneFois({ db, provider, push, log: console.warn }))
-  })
+    const resultat = await surveillerUneFois({ db, provider, push, log: console.warn })
+    res.status(resultat.enErreur ? 503 : 200).json(resultat)
+  }
+  api.post('/cron/surveillance', surveillance)
+  api.get('/cron/surveillance', surveillance)
   api.use(creerAuth({ db, config }))
   api.use(creerCompte({ db, config }))
-  api.use(creerTrajets({ db, config }))
-  api.use(creerItineraires({ provider, fraicheur }))
+  api.use(creerTrajets({ db, config, provider }))
+  api.use(creerItineraires({ provider, fraicheur, simulationEnabled: config.simulationEnabled }))
   api.use(creerRoutesIa({ recommander }))
   api.use(push.router)
-  api.use(creerEvenements({ db, config, userDepuisCookie }))
+  api.use(creerEvenements({ db, config }))
   api.use((_req, res) => res.status(404).json({ error: 'introuvable', message: 'Route inconnue.' }))
   app.use('/api', api)
 
@@ -85,9 +91,10 @@ export function creerApp({ db, config, provider, claude, pushSender, fraicheur }
     app.get(/^(?!\/api).*/, (_req, res) => res.sendFile(path.join(dist, 'index.html')))
   }
 
-  app.use((err, _req, res, _next) => {
-    console.error(err)
-    res.status(err.status || 500).json({ error: 'erreur_serveur', message: 'Une erreur est survenue.' })
+  app.use((err, req, res, _next) => {
+    const status = err.status || 500
+    console.warn('erreur HTTP', { method: req.method, status, code: err.code || err.name })
+    res.status(status).json({ error: 'erreur_serveur', message: 'Une erreur est survenue.' })
   })
 
   return { app, push }

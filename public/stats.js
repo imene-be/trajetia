@@ -2,7 +2,7 @@
 // Elle lit /api/stats/canaux : uniquement des nombres, sans donnée personnelle, sans jeton.
 const $ = (id) => document.getElementById(id)
 const nombre = (n) => n.toLocaleString('fr-FR')
-const personnes = (n) => `${nombre(n)} ${n > 1 ? 'personnes' : 'personne'}`
+const navigateurs = (n) => `${nombre(n)} ${n > 1 ? 'navigateurs' : 'navigateur'}`
 
 // « il y a 3 min », « il y a 2 h », « il y a 1 j »
 function ilYa(iso) {
@@ -20,7 +20,7 @@ function afficher({ qr, direct, visiteurs, dernierScan, depuis, canaux }) {
   $('qr').textContent = nombre(qr)
   $('direct').textContent = nombre(direct)
   $('dernier').textContent = dernierScan ? `Dernier scan : ${ilYa(dernierScan)}` : 'Aucun scan pour l’instant'
-  $('total').textContent = `Total : ${personnes(visiteurs)} depuis le ${quand(depuis)}`
+  $('total').textContent = `Total : ${navigateurs(visiteurs)} depuis le ${quand(depuis)}`
 
   // Détail par QR code, seulement s'il y en a plusieurs (ou s'il porte un autre nom que « flyer »)
   const detail = Object.entries(canaux)
@@ -39,6 +39,7 @@ async function charger() {
     $('erreur').hidden = true
   } catch {
     $('erreur').textContent = 'Les chiffres ne sont pas disponibles pour le moment. Réessaie dans un instant.'
+    if ($('qr').textContent === '–') $('dernier').textContent = 'Données indisponibles'
     $('erreur').hidden = false
   }
 }

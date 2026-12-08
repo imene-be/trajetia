@@ -9,5 +9,7 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  event.waitUntil(self.clients.openWindow(event.notification.data?.url || '/'))
+  const destination = new URL(event.notification.data?.url || '/', self.location.origin)
+  const url = destination.origin === self.location.origin ? destination.href : self.location.origin + '/'
+  event.waitUntil(self.clients.openWindow(url))
 })

@@ -1,61 +1,62 @@
-// Outils de temps et transformation des itinéraires reçus du serveur.
-// (Plus aucune donnée fictive ici : elles viennent maintenant de l'API.)
+const heureParis = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const jourParis = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' })
+const jourLisible = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', weekday: 'long', month: 'long', day: 'numeric' })
 
-// Heure d'arrivée proposée par défaut : dans environ une heure (arrondie au quart d'heure),
-// pour que les trajets proposés soient ceux du moment, avec le temps réel.
-export function heureParDefaut(maintenant = new Date()) {
-  const minutes = Math.ceil((maintenant.getHours() * 60 + maintenant.getMinutes() + 60) / 15) * 15
-  if (minutes >= 24 * 60) return '09:00'
-  return String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0')
-}
-export const ARRIVER_POUR_DEFAUT = heureParDefaut()
+export const dateParis = (date = Date.now()) => jourParis.format(new Date(date))
+export const jourLocal = (jour) => jour ? jourLisible.format(new Date(jour + 'T12:00:00Z')) : ''
+export const heureParDefaut = (maintenant = Date.now()) => heureParis.format(Math.ceil((Number(maintenant) + 3600_000) / 900_000) * 900_000)
 
 export function heure(min) {
-  const h = Math.floor(min / 60) % 24
-  const m = Math.round(min) % 60
-  return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0')
+  if (!Number.isFinite(min)) return '—'
+  return String(Math.floor(min / 60) % 24).padStart(2, '0') + ':' + String(Math.round(min) % 60).padStart(2, '0')
+}
+
+export function heureDate(instant, minutes) {
+  return instant ? heureParis.format(new Date(instant)) : heure(minutes)
 }
 
 export function enMinutes(hhmm) {
-  const [h, m] = hhmm.split(':').map(Number)
+  const [h, m] = String(hhmm || '').split(':').map(Number)
   return (h || 0) * 60 + (m || 0)
 }
 
-const RISQUE = { high: 0, medium: 3, low: 8 }
+export function libelleHoraire(source) {
+  return { estimated: 'Estimé', mixed: 'Estimations partielles', simulated: 'Simulation', planned: 'Horaire prévu' }[source] || 'Horaire prévu'
+}
 
-// Transforme un itinéraire du serveur en objet utilisé par les écrans
+export const arriveAvant = (a, b) => a.arriveeAt && b.arriveeAt
+  ? Date.parse(a.arriveeAt) - Date.parse(b.arriveeAt)
+  : a.arrivee - b.arrivee
+
 export function versTrajet(j) {
+  const disponible = j.availability !== 'unavailable'
   const badges = []
-  if (j.reliability === 'high') badges.push({ texte: 'Trajet stable', type: 'vert', icone: 'shieldCheck' })
-  if (j.reliability === 'medium') badges.push({ texte: 'Risque modéré', type: 'orange', icone: 'alert' })
-  if (j.reliability === 'low') badges.push({ texte: 'Perturbation sur le trajet', type: 'orange', icone: 'alert' })
   if (j.walkMin > 0) badges.push({ texte: j.walkMin + ' min de marche', type: 'gris', icone: 'walk' })
   badges.push({ texte: j.transfers === 0 ? 'Direct' : j.transfers + ' correspondance' + (j.transfers > 1 ? 's' : ''), type: 'gris', icone: 'transfer' })
   return {
-    id: j.id,
-    operateur: j.operator,
-    etapes: j.legs.map((l) => ({ mode: l.mode, ligne: l.label, min: l.minutes, texte: l.text, chemin: l.path || null, couleur: l.color || null, de: l.from, vers: l.to })),
-    duree: j.durationMin,
-    arrivee: j.arrivalMin,
-    correspondances: j.transfers,
-    marche: j.walkMin,
-    reliabilite: j.reliability,
-    risque: RISQUE[j.reliability] ?? 3,
-    perturbations: j.disruptions || [],
-    badges,
+    id: j.id, disponible, horaire: j.timing || 'planned',
+    etapes: j.legs.map((l) => ({
+      mode: l.mode, ligne: l.label, min: l.minutes, texte: l.text, chemin: l.path || null, couleur: l.color || null,
+      de: l.from, vers: l.to, station: l.fromId, direction: l.direction,
+      departAt: l.departureAt, arriveeAt: l.arrivalAt, departSource: l.departureSource, arriveeSource: l.arrivalSource,
+    })),
+    duree: j.durationMin, depart: j.departureMin, arrivee: j.arrivalMin, departAt: j.departureAt, arriveeAt: j.arrivalAt,
+    correspondances: j.transfers, marche: j.walkMin, reliabilite: j.reliability,
+    risque: ({ high: 0, medium: 3, low: 8 })[j.reliability] ?? 3,
+    perturbations: j.disruptions || [], badges,
   }
 }
 
-// Donne une étiquette distincte à chaque trajet (le plus rapide, le plus simple, moins de marche)
 export function etiqueter(trajets) {
-  const prises = new Set()
-  const choisir = (critere, etiquette, type) => {
-    const candidat = [...trajets].filter((t) => !prises.has(t.id)).sort(critere)[0]
-    if (candidat) { candidat.etiquette = etiquette; candidat.typeEtiquette = type; prises.add(candidat.id) }
-  }
-  choisir((a, b) => a.duree - b.duree || a.arrivee - b.arrivee, 'Le plus rapide', 'vert')
-  choisir((a, b) => a.correspondances - b.correspondances || a.arrivee - b.arrivee, 'Le plus simple', 'bleu')
-  choisir((a, b) => a.marche - b.marche, 'Moins de marche', 'orange')
-  trajets.forEach((t) => { if (!t.etiquette) { t.etiquette = 'Alternative'; t.typeEtiquette = 'gris' } })
-  return trajets
+  const possibles = trajets.filter((t) => t.disponible)
+  const premier = [...possibles].sort(arriveAvant)[0]
+  const sansChangement = [...possibles].sort((a, b) => a.correspondances - b.correspondances || arriveAvant(a, b))[0]
+  const moinsMarche = [...possibles].sort((a, b) => a.marche - b.marche || arriveAvant(a, b))[0]
+  return trajets.map((t) => ({
+    ...t, etiquettes: !t.disponible ? [] : [
+      ...(t === premier ? ['Arrive le plus tôt'] : []),
+      ...(t === sansChangement && t.correspondances > 0 ? ['Moins de correspondances'] : []),
+      ...(t === moinsMarche && t.marche > 0 ? ['Moins de marche'] : []),
+    ],
+  }))
 }

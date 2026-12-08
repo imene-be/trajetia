@@ -1,5 +1,5 @@
 // Fournisseur de DÉMONSTRATION : données fictives (scénario du prototype Lille).
-// Il n'est utilisé que si ALLOW_DEMO_DATA est actif et qu'aucun vrai fournisseur n'est configuré.
+// Injecté uniquement dans les tests qui vérifient le contrat d'un fournisseur simulé.
 // Toutes les réponses sont marquées `source.real = false` : l'interface affiche
 // « Données de démonstration » pour ne jamais les faire passer pour réelles.
 

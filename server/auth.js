@@ -1,23 +1,25 @@
+import { createHash, randomUUID } from 'node:crypto'
 import { Router } from 'express'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import rateLimit from 'express-rate-limit'
 
 const COOKIE = 'tj_session'
+const empreinte = (token) => createHash('sha256').update(token).digest('hex')
 const SEPT_JOURS = 7 * 24 * 3600
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/
 const VIOLATION_UNICITE = '23505' // code PostgreSQL : valeur déjà existante
 
 export const PREFS_PAR_DEFAUT = {
   priorite: 'arrivee', arriverHeure: true, moinsChangements: true, moinsMarche: false, eviterRetards: true,
-  position: true, notifications: false,
+  notifications: false,
 }
 const CLES_PREFS = Object.keys(PREFS_PAR_DEFAUT)
 
 export function nettoyerPrefs(entree) {
   const prefs = { ...PREFS_PAR_DEFAUT }
   for (const cle of CLES_PREFS) {
-    if (entree && cle in entree) {
+    if (entree && typeof entree === 'object' && Object.hasOwn(entree, cle)) {
       if (cle === 'priorite') {
         if (['arrivee', 'simplicite', 'confort'].includes(entree[cle])) prefs[cle] = entree[cle]
       } else if (typeof entree[cle] === 'boolean') prefs[cle] = entree[cle]
@@ -35,7 +37,7 @@ export function creerAuth({ db, config }) {
   })
 
   const poserCookie = (res, userId) => {
-    const token = jwt.sign({ sub: userId }, config.jwtSecret, { expiresIn: SEPT_JOURS })
+    const token = jwt.sign({ sub: userId, jti: randomUUID() }, config.jwtSecret, { expiresIn: SEPT_JOURS, algorithm: 'HS256' })
     res.cookie(COOKIE, token, {
       httpOnly: true, sameSite: 'strict', secure: config.isProd, maxAge: SEPT_JOURS * 1000, path: '/',
     })
@@ -47,8 +49,8 @@ export function creerAuth({ db, config }) {
     const email = String(req.body?.email || '').trim().toLowerCase()
     const motDePasse = String(req.body?.password || '')
     if (!EMAIL.test(email)) return res.status(400).json({ error: 'email_invalide', message: 'Adresse e-mail invalide.' })
-    if (motDePasse.length < 10 || motDePasse.length > 128) {
-      return res.status(400).json({ error: 'mot_de_passe_faible', message: 'Le mot de passe doit faire entre 10 et 128 caractères.' })
+    if (motDePasse.length < 10 || bcrypt.truncates(motDePasse)) {
+      return res.status(400).json({ error: 'mot_de_passe_faible', message: 'Le mot de passe doit contenir au moins 10 caractères et tenir dans 72 octets.' })
     }
     const dejaPris = () => res.status(409).json({ error: 'email_deja_utilise', message: 'Un compte existe déjà avec cette adresse.' })
     if (await db.get('SELECT 1 FROM users WHERE email = $1', [email])) return dejaPris()
@@ -77,7 +79,14 @@ export function creerAuth({ db, config }) {
     res.json({ user: publicUser(user) })
   })
 
-  router.post('/auth/logout', (_req, res) => {
+  router.post('/auth/logout', async (req, res) => {
+    const token = req.cookies?.[COOKIE]
+    let session
+    try { if (token) session = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] }) } catch { /* cookie déjà expiré */ }
+    if (session?.exp) {
+      await db.run('INSERT INTO revoked_sessions (token_hash, expires_at) VALUES ($1, to_timestamp($2)) ON CONFLICT DO NOTHING', [empreinte(token), session.exp])
+      await db.run('DELETE FROM revoked_sessions WHERE expires_at < now()')
+    }
     res.clearCookie(COOKIE, { path: '/' })
     res.json({ ok: true })
   })
@@ -90,8 +99,9 @@ export async function utilisateurDepuisCookie({ db, config }, req) {
   try {
     const token = req.cookies?.[COOKIE]
     if (!token) return null
-    const { sub } = jwt.verify(token, config.jwtSecret)
-    return (await db.get('SELECT * FROM users WHERE id = $1', [sub])) || null
+    const { sub } = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] })
+    return (await db.get(`SELECT * FROM users WHERE id = $1 AND NOT EXISTS
+      (SELECT FROM revoked_sessions WHERE token_hash = $2 AND expires_at >= now())`, [sub, empreinte(token)])) || null
   } catch {
     return null
   }
@@ -134,11 +144,15 @@ export function creerCompte({ db, config }) {
   })
 
   // Droit à l'effacement : supprime le compte et tout ce qui lui est lié
-  router.delete('/me', exiger, async (req, res) => {
+  router.delete('/me', exiger, rateLimit({
+    windowMs: 15 * 60_000, limit: 6, standardHeaders: true, legacyHeaders: false,
+  }), async (req, res) => {
     const ok = await bcrypt.compare(String(req.body?.password || ''), req.user.password_hash)
     if (!ok) return res.status(403).json({ error: 'mot_de_passe_incorrect', message: 'Mot de passe incorrect.' })
-    await db.run('UPDATE events SET user_id = NULL WHERE user_id = $1', [req.user.id])
-    await db.run('DELETE FROM users WHERE id = $1', [req.user.id])
+    await db.transaction(async (tx) => {
+      await tx.run('DELETE FROM events WHERE user_id = $1', [req.user.id])
+      await tx.run('DELETE FROM users WHERE id = $1', [req.user.id])
+    })
     res.clearCookie(COOKIE, { path: '/' })
     res.json({ ok: true })
   })

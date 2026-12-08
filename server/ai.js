@@ -9,8 +9,8 @@ import Anthropic from '@anthropic-ai/sdk'
 import { Router } from 'express'
 import rateLimit from 'express-rate-limit'
 
-const MODES = new Set(['marche', 'metro', 'tram', 'bus', 'train'])
-const FIABILITE = new Set(['high', 'medium', 'low'])
+const MODES = new Set(['marche', 'metro', 'tram', 'bus'])
+const FIABILITE = new Set(['high', 'medium', 'low', 'unknown'])
 
 const SYSTEME = `Tu aides un voyageur dont le trajet est perturbé. Tu reçois une liste d'itinéraires alternatifs fournis par des opérateurs de transport, l'heure d'arrivée souhaitée et ses préférences.
 Choisis l'itinéraire qui convient le mieux.
@@ -28,22 +28,22 @@ const hhmm = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${S
 export function nettoyerDemande(corps) {
   const alternatives = Array.isArray(corps?.alternatives) ? corps.alternatives.slice(0, 8) : []
   const propres = alternatives.map((a) => ({
-    id: String(a?.id ?? '').slice(0, 40),
-    durationMin: Number(a?.durationMin),
-    arrivalMin: Number(a?.arrivalMin),
-    transfers: Number(a?.transfers),
-    walkMin: Number(a?.walkMin),
+    id: typeof a?.id === 'string' && /^[A-Za-z0-9:>_.-]{1,120}$/.test(a.id) ? a.id : '',
+    durationMin: a?.durationMin,
+    arrivalMin: a?.arrivalMin,
+    transfers: a?.transfers,
+    walkMin: a?.walkMin,
     reliability: a?.reliability,
     modes: (Array.isArray(a?.modes) ? a.modes : []).filter((x) => MODES.has(x)).slice(0, 10),
   }))
-  const valide = propres.length >= 1 && propres.every((a) =>
-    a.id && [a.durationMin, a.arrivalMin, a.transfers, a.walkMin].every((n) => Number.isFinite(n) && n >= 0 && n < 3000) && FIABILITE.has(a.reliability))
+  const valide = propres.length >= 1 && new Set(propres.map((a) => a.id)).size === propres.length && propres.every((a) =>
+    a.id && [a.durationMin, a.arrivalMin, a.transfers, a.walkMin].every((n) => Number.isInteger(n) && n >= 0 && n < 3000) && FIABILITE.has(a.reliability))
   if (!valide) return null
   const prefs = corps.prefs || {}
   return {
     alternatives: propres.map((a) => ({ ...a, arrivalLabel: hhmm(a.arrivalMin) })),
-    arriveByMin: Number.isFinite(Number(corps.arriveByMin)) ? Number(corps.arriveByMin) : null,
-    continueArrivalMin: Number.isFinite(Number(corps.continueArrivalMin)) ? Number(corps.continueArrivalMin) : null,
+    arriveByMin: Number.isInteger(corps.arriveByMin) ? corps.arriveByMin : null,
+    continueArrivalMin: Number.isInteger(corps.continueArrivalMin) ? corps.continueArrivalMin : null,
     prefs: {
       priorite: ['arrivee', 'simplicite', 'confort'].includes(prefs.priorite) ? prefs.priorite : 'arrivee',
       arriverHeure: prefs.arriverHeure !== false,
@@ -78,7 +78,7 @@ function lireJson(texte) {
   try { return JSON.parse(texte.slice(debut, fin + 1)) } catch { return null }
 }
 
-const RISQUE = { high: 0, medium: 3, low: 8 }
+const RISQUE = { high: 0, medium: 3, low: 8, unknown: 3 }
 
 // Recommandation AUTOMATIQUE, gratuite : des règles, pas une IA générative.
 // Elle choisit parmi les itinéraires fournis et rédige une phrase à partir des chiffres : rien n'est inventé.
@@ -153,7 +153,9 @@ export function creerAppelModele(config, client) {
 }
 
 export function creerRecommandeur({ db, config, client }) {
-  const memoire = new Map() // résultat déjà calculé -> pas de 2e appel
+  const memoire = new Map()
+  const enCours = new Map()
+  let fenetre = { debut: 0, appels: 0 }
   const modele = creerAppelModele(config, client)
 
   const journal = async (outcome, ms, nomModele) => {
@@ -161,14 +163,7 @@ export function creerRecommandeur({ db, config, client }) {
   }
   const secours = (raison) => ({ source: 'secours', routeId: null, reason: '', cause: raison })
 
-  return async function recommander(demande) {
-    const debut = Date.now()
-    // Aucune IA configurée : recommandation automatique par règles (gratuite), annoncée comme telle
-    if (!modele) { await journal('regles', 0); return recommandationLocale(demande) }
-
-    const cle = crypto.createHash('sha256').update(JSON.stringify(demande)).digest('hex')
-    if (memoire.has(cle)) { await journal('cache', 0); return memoire.get(cle) }
-
+  async function consulter(demande, cle, debut) {
     try {
       const { texte, modele: utilise } = await modele.appeler(demande, AbortSignal.timeout(config.aiTimeoutMs))
       const reco = lireJson(texte)
@@ -177,16 +172,32 @@ export function creerRecommandeur({ db, config, client }) {
         return secours('refusee_par_le_controle')
       }
       const resultat = { source: 'ia', routeId: reco.routeId, claimedArrivalMin: reco.claimedArrivalMin, reason: reco.reason.trim() }
-      memoire.set(cle, resultat)
+      memoire.set(cle, { resultat, expire: Date.now() + 120_000 })
       if (memoire.size > 200) memoire.delete(memoire.keys().next().value)
       await journal('ok', Date.now() - debut, utilise)
       return resultat
     } catch (e) {
-      const trop_lent = e?.name === 'TimeoutError' || e?.name === 'AbortError' || /abort|timeout/i.test(e?.message || '')
-      await journal(trop_lent ? 'trop_lent' : 'erreur', Date.now() - debut)
-      return secours(trop_lent ? 'trop_lent' : 'erreur')
+      const tropLent = e?.name === 'TimeoutError' || e?.name === 'AbortError' || /abort|timeout/i.test(e?.message || '')
+      await journal(tropLent ? 'trop_lent' : 'erreur', Date.now() - debut)
+      return secours(tropLent ? 'trop_lent' : 'erreur')
     }
   }
+
+  return async function recommander(demande) {
+    const debut = Date.now()
+    if (!modele) return recommandationLocale(demande)
+    const cle = crypto.createHash('sha256').update(JSON.stringify(demande)).digest('hex')
+    const connu = memoire.get(cle)
+    if (connu?.expire > debut) { await journal('cache', 0); return connu.resultat }
+    if (enCours.has(cle)) return enCours.get(cle)
+    if (fenetre.debut + 60_000 < debut) fenetre = { debut, appels: 0 }
+    if (fenetre.appels >= config.aiBudgetMinute || enCours.size >= 4) return recommandationLocale(demande)
+    fenetre.appels++
+    const calcul = consulter(demande, cle, debut).finally(() => enCours.delete(cle))
+    enCours.set(cle, calcul)
+    return calcul
+  }
+
 }
 
 export function creerRoutesIa({ recommander }) {

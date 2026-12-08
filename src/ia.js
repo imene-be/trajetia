@@ -10,7 +10,7 @@
 //  l'application n'invente jamais de recommandation.
 // ============================================================
 import { api } from './api.js'
-import { enMinutes } from './data.js'
+import { arriveAvant, enMinutes } from './data.js'
 
 const DELAI_CLIENT_MS = 3500 // un peu plus que le délai serveur (3 s)
 
@@ -32,18 +32,18 @@ export function classer(trajets, priorite, prefs, arriverPour) {
 }
 
 export function trierParArrivee(trajets) {
-  return [...trajets].sort((a, b) => a.arrivee - b.arrivee)
+  return [...trajets].sort(arriveAvant)
 }
 
 const SECOURS = { idTrajet: null, raison: '', source: 'secours' }
 
-export async function demanderRecommandation(trajets, priorite, prefs, arriverPourTexte, continuerArrivee) {
+export async function demanderRecommandation(trajets, priorite, prefs, arriverPourTexte, continuerArrivee, signal) {
   const demande = {
     alternatives: trajets.map((t) => ({
       id: t.id, durationMin: t.duree, arrivalMin: t.arrivee, transfers: t.correspondances,
       walkMin: t.marche, reliability: t.reliabilite, modes: t.etapes.map((e) => e.mode),
     })),
-    arriveByMin: enMinutes(arriverPourTexte),
+    arriveByMin: arriverPourTexte ? enMinutes(arriverPourTexte) : null,
     continueArrivalMin: continuerArrivee ?? null,
     prefs: {
       priorite, arriverHeure: prefs.arriverHeure, moinsChangements: prefs.moinsChangements,
@@ -51,8 +51,8 @@ export async function demanderRecommandation(trajets, priorite, prefs, arriverPo
     },
   }
   try {
-    const delai = new Promise((_, rejet) => setTimeout(() => rejet(new Error('trop lent')), DELAI_CLIENT_MS))
-    const rep = await Promise.race([api.recommander(demande), delai])
+    const delai = AbortSignal.timeout(DELAI_CLIENT_MS)
+    const rep = await api.recommander(demande, signal ? AbortSignal.any([signal, delai]) : delai)
     if (rep.source !== 'ia' && rep.source !== 'regles') return { ...SECOURS, cause: rep.cause }
     return { idTrajet: rep.routeId, raison: rep.reason, source: rep.source }
   } catch {

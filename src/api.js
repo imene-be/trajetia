@@ -1,11 +1,16 @@
 // Appels au serveur TrajetIA. Le cookie de session est envoyé automatiquement (httpOnly).
 
-async function appeler(methode, chemin, corps) {
+async function appeler(methode, chemin, corps, signal) {
+  const budget = AbortSignal.timeout(12_000)
   const rep = await fetch('/api' + chemin, {
     method: methode,
+    signal: signal ? AbortSignal.any([signal, budget]) : budget,
     credentials: 'same-origin',
     headers: corps ? { 'Content-Type': 'application/json' } : undefined,
     body: corps ? JSON.stringify(corps) : undefined,
+  }).catch((e) => {
+    if (signal?.aborted) throw e
+    throw new Error(budget.aborted ? 'Le service met trop de temps à répondre. Réessayez.' : 'Connexion indisponible. Réessayez dans un instant.')
   })
   let donnees = null
   try { donnees = await rep.json() } catch { /* pas de contenu */ }
@@ -15,6 +20,7 @@ async function appeler(methode, chemin, corps) {
     erreur.code = donnees?.error
     throw erreur
   }
+  if (!donnees) throw new Error('La réponse du service est indisponible.')
   return donnees
 }
 
@@ -32,20 +38,39 @@ export const api = {
   majTrajet: (id, t) => appeler('PUT', '/trips/' + id, t),
   supprimerTrajet: (id) => appeler('DELETE', '/trips/' + id),
   alertes: () => appeler('GET', '/alerts'),
-  lieux: (q) => appeler('GET', '/places?q=' + encodeURIComponent(q)),
-  lieuxProches: (lat, lon) => appeler('GET', `/places?lat=${lat}&lon=${lon}`),
-  itineraires: ({ from, to, arrive, incident }) =>
-    appeler('GET', `/journeys?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&arrive=${arrive}` + (incident ? '&incident=1' : '')),
+  lieux: (q, signal, arretsSeulement) => appeler('GET', '/places?' + new URLSearchParams(arretsSeulement ? { q, type: 'stop_area' } : { q }), null, signal),
+  itineraires: ({ from, to, arrive, date, mode, incident, modesTransport }, signal) => {
+    const params = new URLSearchParams({ from, to, mode })
+    if (mode === 'arrival') { params.set('arrive', arrive); if (date) params.set('date', date) }
+    if (incident) params.set('incident', '1')
+    if (modesTransport) params.set('transports', modesTransport.join(','))
+    return appeler('GET', '/journeys?' + params, null, signal)
+  },
+  departs: (station, signal) => appeler('GET', '/departures?' + new URLSearchParams({ station }), null, signal),
+  infosTrafic: (signal) => appeler('GET', '/traffic', null, signal),
   fraicheur: () => appeler('GET', '/data-freshness'),
-  rues: (mode, chemin) => appeler('GET', `/streets?mode=${mode}&points=` + chemin.map(([lat, lon]) => lat.toFixed(6) + ',' + lon.toFixed(6)).join(';')),
-  recommander: (demande) => appeler('POST', '/recommend', demande),
+  recommander: (demande, signal) => appeler('POST', '/recommend', demande, signal),
   cleePush: () => appeler('GET', '/push/key'),
   abonnerPush: (subscription) => appeler('POST', '/push/subscribe', { subscription }),
   testerPush: () => appeler('POST', '/push/test'),
   desabonnerPush: (endpoint) => appeler('DELETE', '/push/subscribe', { endpoint }),
 }
 
-// ---------- Mesures d'usage anonymes (visiteur = identifiant aléatoire, jamais de trajet ni de position) ----------
+// Les mesures de la campagne QR ne sont envoyées qu'après activation volontaire.
+export function mesurerAudience(actif) {
+  try {
+    if (actif !== undefined) {
+      localStorage.setItem('trajetia.audience', actif ? '1' : '0')
+      if (!actif) {
+        localStorage.removeItem('trajetia.visiteur')
+        localStorage.removeItem('trajetia.canal')
+        sessionStorage.removeItem('trajetia.visite')
+        for (const cle of Object.keys(sessionStorage)) if (cle.startsWith('trajetia.scan.')) sessionStorage.removeItem(cle)
+      }
+    }
+    return localStorage.getItem('trajetia.audience') === '1'
+  } catch { return false }
+}
 function identifiantVisiteur() {
   try {
     let id = localStorage.getItem('trajetia.visiteur')
@@ -63,6 +88,7 @@ export function canal() {
 }
 
 export function suivre(name) {
+  if (!mesurerAudience()) return
   appeler('POST', '/events', { visitorId: identifiantVisiteur(), name, channel: canal() }).catch(() => {})
 }
 
