@@ -452,21 +452,26 @@ export function creerMoteur(brut) {
     const courseIds = []
     let marche = 0
     let correspondances = 0
-    let premierDepart = null
     const origineMs = j.origineMs
-    const avant = r.etapes.find((e) => e.type === 'acces')
+    const premier = r.etapes.findIndex((e) => e.type === 'bus')
+    if (premier < 0) return null
+    const acces = r.etapes.slice(0, premier).reduce((sec, e) => sec + e.sec, 0)
+    const depart = vue.dep[r.etapes[premier].board] - acces
+    const iso = (sec) => new Date(origineMs + sec * 1000).toISOString()
+    let instant = depart
     for (const e of r.etapes) {
-      if (e.type === 'acces') {
-        if (e.sec >= 30) {
-          const mn = Math.max(1, Math.round(e.sec / 60))
-          legs.push({ mode: 'marche', label: 'Marche', minutes: mn, text: `Marchez ${mn} min jusqu’à ${arrets[e.vers].nom}`, path: entree ? [[entree.lat, entree.lon], pt(e.vers)] : [pt(e.vers)] })
-          marche += mn
-        }
-      } else if (e.type === 'marche') {
+      if (e.type === 'acces' || e.type === 'marche') {
+        const debutMarche = instant
+        instant += e.sec
+        if (e.type === 'acces' && e.sec < 30) continue
         const mn = Math.max(1, Math.round(e.sec / 60))
-        // Avant le premier véhicule, ce n'est pas une correspondance : juste la marche jusqu'à l'arrêt de départ
         const debut = correspondances === 0 ? 'Marchez' : 'Correspondance : marchez'
-        legs.push({ mode: 'marche', label: 'Marche', minutes: mn, text: `${debut} ${mn} min jusqu’à ${arrets[e.vers].nom}`, path: [pt(e.de), pt(e.vers)] }); marche += mn
+        const departMarche = e.type === 'marche' ? pt(e.de) : entree ? [entree.lat, entree.lon] : pt(e.vers)
+        legs.push({
+          mode: 'marche', label: 'Marche', minutes: mn, text: `${debut} ${mn} min jusqu’à ${arrets[e.vers].nom}`,
+          path: [departMarche, pt(e.vers)], departureAt: iso(debutMarche), arrivalAt: iso(instant),
+        })
+        marche += mn
       } else {
         const course = courses[j.tCourse[e.board]]
         const ligne = lignes[course.ligne]
@@ -481,25 +486,28 @@ export function creerMoteur(brut) {
           departureMin: Math.round(vue.dep[e.board] / 60), arrivalMin: Math.round(vue.arr[e.alight] / 60),
           departureSource: vue.simule ? 'simulated' : vue.depEstime?.[e.board] ? 'estimated' : 'planned',
           arrivalSource: vue.simule ? 'simulated' : vue.arrEstime?.[e.alight] ? 'estimated' : 'planned',
-          departureAt: new Date(origineMs + vue.dep[e.board] * 1000).toISOString(),
-          arrivalAt: new Date(origineMs + vue.arr[e.alight] * 1000).toISOString(),
+          departureAt: iso(vue.dep[e.board]),
+          arrivalAt: iso(vue.arr[e.alight]),
           fromId: 'station:' + (arrets[j.dStop[e.board]].parent || arrets[j.dStop[e.board]].id),
           lineId: ligne.id, tripId: course.id, direction: course.destination || null,
           text: `Prendre ${ligne.type === 1 ? 'le métro' : ligne.type === 0 ? 'le tram' : 'le bus'} ${ligne.court}${course.destination ? ' direction ' + course.destination : ''} jusqu’à ${arrets[j.aStop[e.alight]].nom}`,
         })
         lignesUtilisees.push(course.ligne)
         courseIds.push(j.tCourse[e.board])
-        if (premierDepart === null) premierDepart = vue.dep[e.board] - (avant?.sec || 0)
+        instant = vue.arr[e.alight]
         correspondances++
       }
     }
     if (sortieDest && r.sortieSec >= 30) {
       const mn = Math.max(1, Math.round(r.sortieSec / 60))
-      legs.push({ mode: 'marche', label: 'Marche', minutes: mn, text: `Marchez ${mn} min jusqu’à destination`, path: [pt(r.arretFinal), [sortieDest.lat, sortieDest.lon]] }); marche += mn
+      legs.push({
+        mode: 'marche', label: 'Marche', minutes: mn, text: `Marchez ${mn} min jusqu’à destination`,
+        path: [pt(r.arretFinal), [sortieDest.lat, sortieDest.lon]],
+        departureAt: iso(r.arriveeSec - r.sortieSec), arrivalAt: iso(r.arriveeSec),
+      })
+      marche += mn
     }
-    if (!courseIds.length) return null
     const arrivee = r.arriveeSec
-    const depart = premierDepart
     return {
       id, cle: courseIds.map((index) => String(courses[index].id).replace(/[^A-Za-z0-9:_.-]/g, '_')).join('>'), lignes: [...new Set(lignesUtilisees)], courses: courseIds,
       legs, departSec: depart, arriveeSec: arrivee, durationMin: Math.round((arrivee - depart) / 60),

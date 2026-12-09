@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import rateLimit from 'express-rate-limit'
+import { scenarioPresentation } from './presentation.js'
 import { MODES_TRANSPORT } from './modes-transport.js'
 import { fraicheurIlevia } from './providers/ilevia.js'
 
@@ -64,7 +65,7 @@ export function creerItineraires({ provider, fraicheur = provider?.mesurer || fr
   router.get('/journeys', async (req, res) => {
     if (!provider) return indisponible(res)
     if (provider.ready === false) return enChargement(res)
-    const { from, to, arrive, scenario, incident, date, mode = 'arrival', transports } = req.query
+    const { from, to, arrive, scenario, date, mode = 'arrival', transports } = req.query
     const lieuValide = (v) => typeof v === 'string' && v.trim().length > 0 && v.length <= 120
     const dateValide = date === undefined || (typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
       && !Number.isNaN(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date)
@@ -83,13 +84,15 @@ export function creerItineraires({ provider, fraicheur = provider?.mesurer || fr
     if (from === to && provider.real) {
       return res.status(400).json({ error: 'lieux_identiques', message: 'Le départ et l’arrivée doivent être différents.' })
     }
-    if (incident === '1' && !simulationEnabled) {
-      return res.status(400).json({ error: 'simulation_indisponible', message: 'Les simulations sont disponibles uniquement sur les environnements de test.' })
-    }
     try {
+      const presentation = simulationEnabled && provider.real
+        ? scenarioPresentation({ from, to, mode, arrive, date, modesTransport })
+        : null
+      if (presentation) return res.json({ source: { name: provider.name, real: false }, ...presentation })
+
       const donnees = await provider.journeys({
         fromId: from, toId: to, arriveBy: arrive, mode, dateIso: date, modesTransport,
-        scenario: provider.real ? undefined : scenario, incident: incident === '1',
+        scenario: provider.real ? undefined : scenario,
       })
       return res.json({ source: source(), ...donnees })
     } catch (e) {

@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process'
 
 if (process.getBuiltinModule('fs').existsSync('.env')) process.loadEnvFile('.env')
+if (process.argv.includes('--presentation')) process.env.ENABLE_SIMULATION = 'true'
 
 const lancer = (nom, commande, args, couleur) => {
   const p = spawn(commande, args, { stdio: ['ignore', 'pipe', 'pipe'], env: process.env })

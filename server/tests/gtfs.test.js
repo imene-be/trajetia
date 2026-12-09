@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { creerMoteur, chercher } from '../providers/gtfs.js'
 import { minuitParis, origineJourGtfs, jourVise } from '../temps.js'
+import { horaireParDefaut, heureDate } from '../../src/data.js'
+import { classer, expliquerChoix } from '../../src/ia.js'
 
 // Réseau minimal inventé pour tester le calcul : A -(métro R1)-> B -> C -(bus R2)-> D, et un bus lent direct A -> D (R3)
 const JOUR = '20261103'
@@ -212,8 +214,19 @@ test('jour civil et origine du service GTFS autour des changements d’heure', (
   assert.equal(new Date(minuitParis('20261025')).toISOString(), '2026-10-24T22:00:00.000Z')
   assert.equal(new Date(origineJourGtfs('20261025')).toISOString(), '2026-10-24T23:00:00.000Z')
   assert.equal(jourVise(2 * 3600 + 30 * MIN, new Date('2026-03-28T22:00:00Z'), { date: '2026-03-29' }), null)
+  assert.equal(jourVise(2 * 3600 + 30 * MIN, new Date('2026-03-29T00:00:00Z')).jourCivil, '20260330')
   const apresBascule = jourVise(2 * 3600 + 30 * MIN, new Date('2026-10-25T00:45:00Z'), { date: '2026-10-25' })
   assert.equal(new Date(apresBascule.origineMs + apresBascule.cibleSec * 1000).toISOString(), '2026-10-25T01:30:00.000Z')
+})
+
+test('le formulaire et les explications conservent le bon jour et la bonne minute après minuit', () => {
+  assert.deepEqual(horaireParDefaut(new Date('2026-12-09T22:52:00Z')), { date: '2026-12-10', arriverPour: '01:00' })
+  const avant = { id: 'soir', arriveeAt: '2026-12-09T22:59:49Z', arrivee: 1440, marche: 1, correspondances: 0, risque: 0 }
+  const apres = { id: 'nuit', arriveeAt: '2026-12-09T23:01:00Z', arrivee: 1, marche: 1, correspondances: 0, risque: 0 }
+  assert.equal(heureDate(avant.arriveeAt), '23:59')
+  assert.equal(heureDate(apres.arriveeAt), '00:01')
+  assert.equal(classer([apres, avant], 'simplicite', {}, null)[0], avant)
+  assert.match(expliquerChoix([apres, avant], avant, 'arrivee'), /2 min plus tôt/)
 })
 
 // ---- Données RÉELLES Ilévia (nécessite Internet la première fois ; ensuite le fichier est en cache dans data/gtfs)
@@ -224,15 +237,27 @@ test('données réelles Ilévia : calcul Gare Lille Flandres → Euratechnologie
 
   const lieux = await p.places({ q: 'euratech' })
   assert.ok(lieux.some((l) => l.label === 'Euratechnologies'), 'l’arrêt Euratechnologies doit être proposé')
-  assert.ok((await p.places({ lat: 50.6378, lon: 3.0709 })).some((l) => /Flandres/.test(l.label)), 'la gare est proche de ces coordonnées')
+  const gare = (await p.places({ q: 'gare lille flandres', arretsSeulement: true })).find((l) => l.label === 'Gare Lille Flandres')
+  const destination = lieux.find((l) => l.label === 'Euratechnologies')
+  assert.ok(gare && destination)
 
-  const r = await p.journeys({ fromId: 'stop:gare lille flandres', toId: 'stop:euratechnologies', arriveBy: '18:00' })
+  const params = { fromId: gare.id, toId: destination.id, arriveBy: '12:00' }
+  const r = await p.journeys(params)
   assert.ok(r.journeys.length >= 2, 'plusieurs trajets réels')
   for (const j of r.journeys) {
     assert.ok(j.durationMin > 5 && j.durationMin < 90, 'durée plausible : ' + j.durationMin)
     assert.ok(j.legs.some((l) => l.mode !== 'marche'), 'au moins un transport')
+    let heurePrecedente = Date.parse(j.departureAt)
+    for (const etape of j.legs) {
+      assert.ok(Date.parse(etape.departureAt) >= heurePrecedente, 'les étapes se suivent')
+      heurePrecedente = Date.parse(etape.arrivalAt)
+      assert.ok(heurePrecedente >= Date.parse(etape.departureAt))
+    }
+    assert.ok(Date.parse(j.arrivalAt) >= heurePrecedente)
   }
-  const inc = await p.journeys({ fromId: 'stop:gare lille flandres', toId: 'stop:euratechnologies', arriveBy: '18:00', incident: true })
+  const depuisPosition = await p.journeys({ ...params, fromId: 'addr:3.0709,50.6378' })
+  assert.ok(depuisPosition.journeys.length > 0, 'un trajet est calculable depuis ces coordonnées')
+  const inc = await p.journeys({ ...params, incident: true })
   assert.equal(inc.journeys[0].habitual, true)
   assert.ok(inc.journeys.length >= 2)
   console.log('  trajet réel :', r.journeys[0].legs.map((l) => l.label + ' ' + l.minutes + ' min').join(' > '))

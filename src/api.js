@@ -39,10 +39,9 @@ export const api = {
   supprimerTrajet: (id) => appeler('DELETE', '/trips/' + id),
   alertes: () => appeler('GET', '/alerts'),
   lieux: (q, signal, arretsSeulement) => appeler('GET', '/places?' + new URLSearchParams(arretsSeulement ? { q, type: 'stop_area' } : { q }), null, signal),
-  itineraires: ({ from, to, arrive, date, mode, incident, modesTransport }, signal) => {
+  itineraires: ({ from, to, arrive, date, mode, modesTransport }, signal) => {
     const params = new URLSearchParams({ from, to, mode })
     if (mode === 'arrival') { params.set('arrive', arrive); if (date) params.set('date', date) }
-    if (incident) params.set('incident', '1')
     if (modesTransport) params.set('transports', modesTransport.join(','))
     return appeler('GET', '/journeys?' + params, null, signal)
   },

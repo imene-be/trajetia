@@ -15,6 +15,8 @@ Ouvrez l’URL affichée par Vite, habituellement `http://localhost:5173`. Le se
 
 La recherche d’adresse utilise la Géoplateforme IGN. La carte facultative utilise des tuiles OpenStreetMap et dessine des liaisons indicatives entre les arrêts. Le calcul de marche reste estimé. La présence d’estimations varie par mode et par course.
 
+Pour la présentation, lancez `npm run presentation` après `npm ci`. Recherchez **Gare Lille Flandres → Euratechnologies** avec le filtre **Tous**. Ce lancement local active le scénario sur ce trajet. Les recommandations et les explications chiffrées fonctionnent sur Windows, Linux et macOS sans modèle configuré. Un modèle externe compatible peut être branché côté serveur avec `AI_BASE_URL` et `AI_MODEL`.
+
 ## Tests
 
 ```sh

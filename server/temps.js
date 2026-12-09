@@ -53,7 +53,7 @@ export function jourVise(arriveBySecondes, maintenant = new Date(), { date, mode
     instant = maintenantMs + 2 * 3600_000
   } else {
     let heures = instantParis(jourCivil, arriveBySecondes)
-    if (!date && heures.length && heures.every((ms) => ms < maintenantMs)) {
+    if (!date && heures.every((ms) => ms < maintenantMs)) {
       jourCivil = ajouterJours(jourCivil, 1)
       heures = instantParis(jourCivil, arriveBySecondes)
     }

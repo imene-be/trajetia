@@ -1,6 +1,5 @@
 import React, { useState } from 'react'
 import { Entete } from '../composants.jsx'
-import { enMinutes } from '../data.js'
 import { classer, trierParArrivee } from '../ia.js'
 import { useRecommandation } from '../useRecommandation.js'
 import { CarteTrajet } from './Accueil.jsx'
@@ -11,8 +10,9 @@ export default function Itineraires({ app }) {
   const [priorite, setPriorite] = useState(app.prefs.priorite)
   const info = app.recherche.perturbation
   const trajets = info?.alternatives || app.recherche.trajets.filter((t) => t.disponible)
-  const { statut, reco } = useRecommandation(trajets, priorite, app.prefs, app.mode === 'arrival' ? app.arriverPour : null, info?.continuerArrivee, Boolean(info))
-  const liste = statut === 'secours' ? trierParArrivee(trajets) : classer(trajets, priorite, app.prefs, app.mode === 'arrival' ? enMinutes(app.arriverPour) : Infinity)
+  const { cible } = app.recherche
+  const { statut, reco } = useRecommandation(trajets, priorite, app.prefs, cible, info?.habituel?.disponible ? info.habituel : null, Boolean(info))
+  const liste = statut === 'secours' ? trierParArrivee(trajets) : classer(trajets, priorite, app.prefs, cible)
 
   return (
     <div className="ecran">
@@ -27,7 +27,7 @@ export default function Itineraires({ app }) {
           </div>
           {liste.map((t) => <div key={t.id}>
             {reco?.idTrajet === t.id && reco.raison && <p className="note vert" role="status">{reco.raison}</p>}
-            <CarteTrajet trajet={t} cible={app.recherche.cible} choisir={app.choisir} />
+            <CarteTrajet trajet={t} cible={cible} date={app.recherche.date} choisir={app.choisir} />
           </div>)}
         </>
       ) : <p className="note gris">Aucune alternative dans la recherche actuelle.</p>}

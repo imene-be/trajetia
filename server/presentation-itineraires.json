@@ -1,0 +1,228 @@
+[
+  {
+    "id": "presentation-m2",
+    "depart": -1,
+    "arrivee": 23,
+    "transfers": 1,
+    "walkMin": 2,
+    "legs": [
+      {
+        "mode": "marche",
+        "label": "Marche",
+        "minutes": 1,
+        "text": "Marchez 1 min jusqu’à Gare Lille Flandres",
+        "depart": -1,
+        "arrivee": 0,
+        "path": [
+          [50.6371, 3.07107],
+          [50.6371, 3.07107]
+        ]
+      },
+      {
+        "mode": "metro",
+        "label": "M2",
+        "minutes": 14,
+        "text": "Prendre le métro M2 direction Lomme Lomme-Lambersart jusqu’à Canteleu Euratechnologies",
+        "path": [
+          [50.6371, 3.07107],
+          [50.63242, 3.07112],
+          [50.62922, 3.07489],
+          [50.62104, 3.07907],
+          [50.61803, 3.07248],
+          [50.61758, 3.06235],
+          [50.61795, 3.05066],
+          [50.62208, 3.04577],
+          [50.62609, 3.04082],
+          [50.63003, 3.03592],
+          [50.63412, 3.03098],
+          [50.63715, 3.02417]
+        ],
+        "color": "#E30613",
+        "from": "Gare Lille Flandres",
+        "to": "Canteleu Euratechnologies",
+        "fromId": "station:920",
+        "direction": "Lomme Lomme-Lambersart",
+        "depart": 0,
+        "arrivee": 14
+      },
+      {
+        "mode": "marche",
+        "label": "Marche",
+        "minutes": 1,
+        "text": "Correspondance : marchez 1 min jusqu’à Canteleu",
+        "depart": 14,
+        "arrivee": 15,
+        "path": [
+          [50.63715, 3.02417],
+          [50.63708, 3.02459]
+        ]
+      },
+      {
+        "mode": "bus",
+        "label": "Bus 53",
+        "minutes": 3,
+        "text": "Prendre le bus 53 direction Lille Bayart jusqu’à Euratechnologies",
+        "path": [
+          [50.63708, 3.02459],
+          [50.63309, 3.01919]
+        ],
+        "color": "#008C3C",
+        "from": "Canteleu",
+        "to": "Euratechnologies",
+        "fromId": "station:678",
+        "direction": "Lille Bayart",
+        "depart": 20,
+        "arrivee": 23
+      }
+    ]
+  },
+  {
+    "id": "presentation-m1",
+    "depart": -1,
+    "arrivee": 30,
+    "transfers": 1,
+    "walkMin": 3,
+    "legs": [
+      {
+        "mode": "marche",
+        "label": "Marche",
+        "minutes": 1,
+        "text": "Marchez 1 min jusqu’à Gare Lille Flandres",
+        "depart": -1,
+        "arrivee": 0,
+        "path": [
+          [50.6371, 3.07107],
+          [50.6371, 3.07107]
+        ]
+      },
+      {
+        "mode": "metro",
+        "label": "M1",
+        "minutes": 3,
+        "text": "Prendre le métro M1 direction Lille Chu - Eurasanté jusqu’à République Beaux-Arts",
+        "path": [
+          [50.6371, 3.07107],
+          [50.6357, 3.06291],
+          [50.63178, 3.06061]
+        ],
+        "color": "#FDC41F",
+        "from": "Gare Lille Flandres",
+        "to": "République Beaux-Arts",
+        "fromId": "station:920",
+        "direction": "Lille Chu - Eurasanté",
+        "depart": 0,
+        "arrivee": 3
+      },
+      {
+        "mode": "marche",
+        "label": "Marche",
+        "minutes": 2,
+        "text": "Correspondance : marchez 2 min jusqu’à République Beaux-Arts",
+        "depart": 3,
+        "arrivee": 5,
+        "path": [
+          [50.63178, 3.06061],
+          [50.63159, 3.06223]
+        ]
+      },
+      {
+        "mode": "bus",
+        "label": "Bus 18",
+        "minutes": 24,
+        "text": "Prendre le bus 18 direction Lomme Anatole France jusqu’à Euratechnologies",
+        "path": [
+          [50.63159, 3.06223],
+          [50.63436, 3.05613],
+          [50.63301, 3.05293],
+          [50.63415, 3.04935],
+          [50.63254, 3.04659],
+          [50.6331, 3.04497],
+          [50.63413, 3.04111],
+          [50.63531, 3.03537],
+          [50.63377, 3.03168],
+          [50.63267, 3.03006],
+          [50.63055, 3.02691],
+          [50.62958, 3.02443],
+          [50.6309, 3.0227],
+          [50.63318, 3.01846]
+        ],
+        "color": "#867F34",
+        "from": "République Beaux-Arts",
+        "to": "Euratechnologies",
+        "fromId": "station:773",
+        "direction": "Lomme Anatole France",
+        "depart": 6,
+        "arrivee": 30
+      }
+    ]
+  },
+  {
+    "id": "presentation-l5",
+    "depart": 10,
+    "arrivee": 42,
+    "transfers": 1,
+    "walkMin": 1,
+    "legs": [
+      {
+        "mode": "bus",
+        "label": "Bus L5",
+        "minutes": 5,
+        "text": "Prendre le bus L5 direction Haubourdin Le Parc jusqu’à République Beaux-Arts",
+        "path": [
+          [50.63722, 3.07024],
+          [50.63541, 3.06987],
+          [50.63346, 3.06581],
+          [50.63191, 3.06218]
+        ],
+        "color": "#307BBF",
+        "from": "Gare Lille Flandres",
+        "to": "République Beaux-Arts",
+        "fromId": "station:920",
+        "direction": "Haubourdin Le Parc",
+        "depart": 10,
+        "arrivee": 15
+      },
+      {
+        "mode": "marche",
+        "label": "Marche",
+        "minutes": 1,
+        "text": "Correspondance : marchez 1 min jusqu’à République Beaux-Arts",
+        "depart": 15,
+        "arrivee": 16,
+        "path": [
+          [50.63191, 3.06218],
+          [50.63159, 3.06223]
+        ]
+      },
+      {
+        "mode": "bus",
+        "label": "Bus 18",
+        "minutes": 23,
+        "text": "Prendre le bus 18 direction Lomme Anatole France jusqu’à Euratechnologies",
+        "path": [
+          [50.63159, 3.06223],
+          [50.63436, 3.05613],
+          [50.63301, 3.05293],
+          [50.63415, 3.04935],
+          [50.63254, 3.04659],
+          [50.6331, 3.04497],
+          [50.63413, 3.04111],
+          [50.63531, 3.03537],
+          [50.63377, 3.03168],
+          [50.63267, 3.03006],
+          [50.63055, 3.02691],
+          [50.62958, 3.02443],
+          [50.6309, 3.0227],
+          [50.63318, 3.01846]
+        ],
+        "color": "#867F34",
+        "from": "République Beaux-Arts",
+        "to": "Euratechnologies",
+        "fromId": "station:773",
+        "direction": "Lomme Anatole France",
+        "depart": 19,
+        "arrivee": 42
+      }
+    ]
+  }
+]

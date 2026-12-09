@@ -3,29 +3,32 @@ import { MODES_TRANSPORT } from '../../server/modes-transport.js'
 import { Icone } from '../Icones.jsx'
 import { Entete, IconeMode, LigneEtapes, Pastille } from '../composants.jsx'
 import { ChampLieu } from '../formulaires.jsx'
-import { dateParis, heureDate, jourLocal, libelleHoraire } from '../data.js'
+import AssistantTrajet from './AssistantTrajet.jsx'
+import { dateParis, heureDate, jourLocal, libelleHoraire, suffixeJour } from '../data.js'
 
 const Carte = lazy(() => import('../Carte.jsx'))
 
-export function CarteTrajet({ trajet, cible, action, choisir, surCarte, lectureSeule }) {
+export function CarteTrajet({ trajet, cible, date = dateParis(), action, choisir, surCarte, lectureSeule }) {
   const etape = trajet.etapes.find((e) => e.mode !== 'marche')
-  const changementJour = trajet.departAt && trajet.arriveeAt && dateParis(trajet.departAt) !== dateParis(trajet.arriveeAt)
   const enRetard = cible && trajet.arriveeAt && Date.parse(trajet.arriveeAt) > Date.parse(cible)
   const avantage = trajet.etiquettes[0]
+  const perturbe = trajet.perturbations.length > 0
   const tempsReel = !lectureSeule && ['estimated', 'mixed'].includes(trajet.horaire)
   return (
     <article className={`carte-blanche trajet${trajet.disponible ? '' : ' indisponible'}`}>
       {trajet.disponible ? (
         <>
           <div className="badges statut-trajet">
+            {perturbe && <Pastille type="orange" icone="alert">Trajet perturbé</Pastille>}
             {avantage && <Pastille type="citron">{avantage}</Pastille>}
-            <Pastille type={tempsReel ? 'vert' : 'gris'} icone={tempsReel ? 'radio' : 'clock'}>{lectureSeule ? 'Dernier résultat connu' : libelleHoraire(trajet.horaire)}</Pastille>
+            {(lectureSeule || trajet.horaire !== 'simulated') &&
+              <Pastille type={tempsReel ? 'vert' : 'gris'} icone={tempsReel ? 'radio' : 'clock'}>{lectureSeule ? 'Dernier résultat connu' : libelleHoraire(trajet.horaire)}</Pastille>}
             {enRetard && <Pastille type="orange">Après l’heure demandée</Pastille>}
           </div>
           <div className="horaires-trajet horaires-carte">
-            <div><small>Départ</small><b>{heureDate(trajet.departAt, trajet.depart)}</b></div>
+            <div><small>Départ{suffixeJour(trajet.departAt, date)}</small><b>{heureDate(trajet.departAt, trajet.depart)}</b></div>
             <Icone nom="arrowRight" taille={18} />
-            <div><small>{changementJour ? 'Arrivée le lendemain' : 'Arrivée'}</small><b>{heureDate(trajet.arriveeAt, trajet.arrivee)}</b></div>
+            <div><small>Arrivée{suffixeJour(trajet.arriveeAt, date)}</small><b>{heureDate(trajet.arriveeAt, trajet.arrivee)}</b></div>
             <span className="duree-carte">{trajet.duree} min</span>
           </div>
           <LigneEtapes etapes={trajet.etapes} avecLigne />
@@ -91,10 +94,11 @@ export default function Accueil({ app }) {
     formulaire.current?.scrollIntoView({ block: 'start' })
   }
 
-  const lieuCarte = (lieu) => {
-    if (!lieu || Number.isFinite(lieu.lat) || !lieu.id.startsWith('addr:')) return lieu
-    const [lon, lat] = lieu.id.slice(5).split(',').map(Number)
-    return { ...lieu, lat, lon }
+  const afficherSurCarte = (trajet, bouton) => {
+    declencheurCarte.current = bouton
+    if (carte && selection === trajet.id) titreCarte.current?.focus()
+    setSelection(trajet.id)
+    setCarte(true)
   }
 
   return (
@@ -106,14 +110,24 @@ export default function Accueil({ app }) {
       </header>
       <form className="carte-blanche recherche-form" ref={formulaire} aria-label="Recherche d’itinéraire" tabIndex={-1} onSubmit={lancerRecherche}>
         <div className="formulaire">
-          <div className="ab" aria-hidden="true"><span className="point-depart" /><span className="trait-ab" /><span className="point-arrivee" /></div>
+          <div className="ab" aria-hidden="true">
+            <span className="point-depart" /><span className="trait-ab" /><span className="point-arrivee" />
+          </div>
           <div className="champs">
-            <ChampLieu etiquette="Départ" lieu={depart} onChoisir={setDepart} />
+            <ChampLieu etiquette="Départ" lieu={depart} onChoisir={setDepart} onSaisie={app.annulerDepartLocalise}
+              action={<button type="button" className="localiser-depart" aria-label="Utiliser ma position comme départ"
+                disabled={app.position.etat === 'recherche'} onClick={() => app.localiser({ pourDepart: true })}>
+                <span><Icone nom="locate" taille={16} /></span>
+              </button>} />
             <ChampLieu etiquette="Arrivée" lieu={arrivee} onChoisir={setArrivee} />
           </div>
           <button type="button" className="bouton-rond echange" onClick={() => { setDepart(arrivee); setArrivee(depart) }}
             aria-label="Inverser départ et arrivée"><Icone nom="swap" taille={18} /></button>
         </div>
+        {app.position.pourDepart && app.position.etat === 'erreur' && <p className="note orange" role="alert">{app.position.erreur}</p>}
+        <span className="sr-only" role="status">{app.position.pourDepart && app.position.etat === 'recherche'
+          ? 'Recherche de votre position.'
+          : app.position.departRenseigne && depart?.type === 'position' ? 'Votre position est définie comme départ.' : ''}</span>
         <div className="recherche-actions">
           <fieldset className="choix-horaire">
             <legend className="sr-only">Quand souhaitez-vous voyager ?</legend>
@@ -144,6 +158,13 @@ export default function Accueil({ app }) {
           </button>
         </div>
       </form>
+
+      {recherche.etat === 'vide' && <section className="carte-blanche carte-accueil" aria-labelledby="titre-carte-accueil">
+        <h2 className="titre-icone" id="titre-carte-accueil"><Icone nom="pin" taille={19} /> Carte</h2>
+        <Suspense fallback={<p className="chargement" role="status">Chargement de la carte…</p>}>
+          <Carte depart={depart} arrivee={arrivee} position={app.position} onLocaliser={app.localiser} />
+        </Suspense>
+      </section>}
 
       {recherche.etat === 'vide' && <div className="raccourcis">
         <button className="raccourci raccourci-departs" type="button" onClick={() => app.aller('departs')}>
@@ -177,28 +198,20 @@ export default function Accueil({ app }) {
                 <button type="button" className="bouton-contour" onClick={app.enregistrerTrajet}><Icone nom="heart" taille={16} /> Ajouter aux favoris</button>}
             </div>
             {recherche.ancien && <p className="note orange" role="status">{recherche.erreur} Résultat conservé à {heureDate(recherche.consulteA)}. Relancez la recherche avant de partir.</p>}
-            {recherche.simulation && <p className="note orange">Scénario simulé. Relancez la recherche pour le quitter.</p>}
-            {recherche.perturbation && <button className="alerte-orange cliquable" onClick={() => app.aller('perturbation')}>
-              <Icone nom="alert" taille={20} /><span><b>{recherche.perturbation.ligne}</b><small>Comparer les options disponibles</small></span><Icone nom="chevronRight" />
-            </button>}
-            {!proposes.length && <p className="note orange" role="status">Aucune option praticable pour cette recherche.</p>}
             {carte && !recherche.ancien && <aside className="carte-resultats" aria-label="Carte du trajet">
               <div className="titre-liste">
                 <h2 ref={titreCarte} tabIndex={-1}>Carte du trajet</h2>
                 <button className="lien" onClick={() => { setCarte(false); declencheurCarte.current?.focus() }}>Masquer</button>
               </div>
               <Suspense fallback={<p role="status">Chargement de la carte…</p>}>
-                <Carte depart={lieuCarte(depart)} arrivee={lieuCarte(arrivee)} trajet={affiche} />
+                <Carte depart={depart} arrivee={arrivee} trajet={affiche} position={app.position} onLocaliser={app.localiser} />
               </Suspense>
             </aside>}
-            {recherche.trajets.map((t) => <CarteTrajet key={t.id} trajet={t} cible={recherche.cible} choisir={app.choisir} lectureSeule={recherche.ancien}
-              surCarte={(v, bouton) => {
-                declencheurCarte.current = bouton
-                if (carte && selection === v.id) titreCarte.current?.focus()
-                setSelection(v.id)
-                setCarte(true)
-              }} />)}
-            {!recherche.ancien && app.sante?.simulation && proposes.length > 0 && <button className="bouton-demo" onClick={app.simuler}>Simuler un incident de test</button>}
+            {!recherche.ancien && <AssistantTrajet info={recherche.perturbation} trajets={proposes} presentation={recherche.presentation}
+              cible={recherche.cible} date={recherche.date} prefs={app.prefs} modeleActif={app.sante?.ia} onChoisir={app.choisir} onCarte={afficherSurCarte} />}
+            {recherche.trajets.filter((t) => recherche.ancien || (!t.disponible && t !== recherche.perturbation?.habituel))
+              .map((t) => <CarteTrajet key={t.id} trajet={t} cible={recherche.cible} date={recherche.date} choisir={app.choisir}
+                lectureSeule={recherche.ancien} surCarte={afficherSurCarte} />)}
           </>
         )}
       </section>}

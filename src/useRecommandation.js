@@ -2,22 +2,24 @@ import { useEffect, useState } from 'react'
 import { demanderRecommandation } from './ia.js'
 
 // Demande la recommandation de l'IA et dit où on en est :
-//  active = false : pas d'appel (l'IA n'est utilisée que lorsqu'une perturbation touche un trajet)
+// Le classement local reste disponible quand le modèle est désactivé.
 //  statut = 'sans' | 'chargement' | 'ia' (vraie IA) | 'regles' (recommandation automatique gratuite) | 'secours' (plan B)
-export function useRecommandation(trajets, priorite, prefs, arriverPour, continuerArrivee, active = true) {
-  const [etat, setEtat] = useState({ statut: active ? 'chargement' : 'sans', reco: null })
-  const cle = JSON.stringify(trajets.map((t) => [t.id, t.arrivee, t.duree, t.correspondances, t.marche, t.reliabilite, t.etapes.map((e) => e.mode)]))
+export function useRecommandation(trajets, priorite, prefs, cible, trajetInitial, active = true) {
+  const cle = JSON.stringify([
+    priorite, cible, trajetInitial?.arriveeAt, trajetInitial?.arrivee, prefs.arriverHeure, prefs.moinsChangements, prefs.moinsMarche, prefs.eviterRetards,
+    trajets.map((t) => [t.id, t.arriveeAt, t.arrivee, t.duree, t.correspondances, t.marche, t.reliabilite, t.etapes.map((e) => e.mode)]),
+  ])
+  const [reponse, setReponse] = useState(null)
 
   useEffect(() => {
+    if (!active || !trajets.length) return undefined
     const controle = new AbortController()
-    if (!active) { setEtat({ statut: 'sans', reco: null }); return undefined }
-    setEtat({ statut: 'chargement', reco: null })
-    if (trajets.length === 0) { setEtat({ statut: 'secours', reco: null }); return undefined }
-    demanderRecommandation(trajets, priorite, prefs, arriverPour, continuerArrivee, controle.signal).then((reco) => {
-      if (!controle.signal.aborted) setEtat({ statut: reco.source === 'ia' || reco.source === 'regles' ? reco.source : 'secours', reco })
+    demanderRecommandation(trajets, priorite, prefs, cible, trajetInitial, controle.signal).then((reco) => {
+      if (!controle.signal.aborted) setReponse({ cle, statut: reco.source, reco })
     })
     return () => controle.abort()
-  }, [active, cle, priorite, arriverPour, continuerArrivee, prefs.arriverHeure, prefs.moinsChangements, prefs.moinsMarche, prefs.eviterRetards])
+  }, [active, cle])
 
-  return etat
+  if (!active || !trajets.length) return { statut: 'sans', reco: null }
+  return reponse?.cle === cle ? reponse : { statut: 'chargement', reco: null }
 }

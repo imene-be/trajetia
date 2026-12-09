@@ -4,15 +4,34 @@ const jourLisible = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris',
 
 export const dateParis = (date = Date.now()) => jourParis.format(new Date(date))
 export const jourLocal = (jour) => jour ? jourLisible.format(new Date(jour + 'T12:00:00Z')) : ''
-export const heureParDefaut = (maintenant = Date.now()) => heureParis.format(Math.ceil((Number(maintenant) + 3600_000) / 900_000) * 900_000)
+
+export function horaireParDefaut(maintenant = Date.now()) {
+  const instant = Math.ceil((Number(maintenant) + 3600_000) / 900_000) * 900_000
+  return { date: dateParis(instant), arriverPour: heureDate(instant) }
+}
+
+export const horodatage = (instant) => instant == null ? NaN : new Date(instant).getTime()
+export function suffixeJour(instant, dateReference) {
+  const ms = horodatage(instant)
+  if (!dateReference || !Number.isFinite(ms)) return ''
+  const date = dateParis(ms)
+  return date !== dateReference ? ` · ${jourLocal(date)}` : ''
+}
 
 export function heure(min) {
   if (!Number.isFinite(min)) return '—'
-  return String(Math.floor(min / 60) % 24).padStart(2, '0') + ':' + String(Math.round(min) % 60).padStart(2, '0')
+  const minute = (Math.round(min) % 1440 + 1440) % 1440
+  return String(Math.floor(minute / 60)).padStart(2, '0') + ':' + String(minute % 60).padStart(2, '0')
 }
 
 export function heureDate(instant, minutes) {
-  return instant ? heureParis.format(new Date(instant)) : heure(minutes)
+  const ms = horodatage(instant)
+  return Number.isFinite(ms) ? heureParis.format(ms) : heure(minutes)
+}
+
+export function minuteAffichee(instant, repli = null) {
+  const ms = horodatage(instant)
+  return Number.isFinite(ms) ? Math.floor(ms / 60_000) : repli
 }
 
 export function enMinutes(hhmm) {
@@ -24,9 +43,10 @@ export function libelleHoraire(source) {
   return { estimated: 'Estimé', mixed: 'Estimations partielles', simulated: 'Simulation', planned: 'Horaire prévu' }[source] || 'Horaire prévu'
 }
 
-export const arriveAvant = (a, b) => a.arriveeAt && b.arriveeAt
-  ? Date.parse(a.arriveeAt) - Date.parse(b.arriveeAt)
-  : a.arrivee - b.arrivee
+export function arriveAvant(a, b) {
+  const ecart = horodatage(a.arriveeAt) - horodatage(b.arriveeAt)
+  return Number.isFinite(ecart) ? ecart : a.arrivee - b.arrivee
+}
 
 export function versTrajet(j) {
   const disponible = j.availability !== 'unavailable'

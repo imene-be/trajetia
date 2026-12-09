@@ -247,6 +247,17 @@ test('IA : réponse correcte acceptée', async () => {
   await s.fermer()
 })
 
+test('IA : une option valide qui contredit la priorité du voyageur est refusée', async () => {
+  const s = await demarrer({ claude: faux('{"routeId":"b","claimedArrivalMin":542,"reason":"Trajet direct, arrivée à 09:02."}') })
+  try {
+    const rep = await s.client()('POST', '/recommend', demande)
+    assert.equal(rep.data.cause, 'refusee_par_le_controle')
+    const direct = await s.client()('POST', '/recommend', { ...demande, prefs: { priorite: 'simplicite' } })
+    assert.equal(direct.data.source, 'ia')
+    assert.equal(direct.data.routeId, 'b')
+  } finally { await s.fermer() }
+})
+
 test('IA : trajet inconnu, heure inventée ou JSON invalide sont refusés par le contrôle', () => {
   const alts = nettoyerDemande(demande).alternatives
   assert.equal(verifierRecommandation({ routeId: 'zzz', claimedArrivalMin: 534, reason: 'ok' }, alts), false)
@@ -285,6 +296,16 @@ test('recommandation automatique : suit la priorité choisie et ne cite que des 
     const d1 = d(p)
     assert.equal(verifierRecommandation(recommandationLocale(d1), d1.alternatives), true, 'phrase vérifiable : ' + p)
   }
+})
+
+test('la recommandation cite l’heure locale, y compris si le classement commence au jour suivant', () => {
+  const d = nettoyerDemande({ ...demande, alternatives: [
+    { ...alternatives[0], arrivalMin: 0, arrivalLabel: '23:59' },
+    { ...alternatives[1], arrivalMin: 2, arrivalLabel: '00:01' },
+  ] })
+  const reco = recommandationLocale(d)
+  assert.match(reco.reason, /23:59/)
+  assert.ok(verifierRecommandation(reco, d.alternatives))
 })
 
 test('IA : les données personnelles ne partent jamais vers l’IA', async () => {

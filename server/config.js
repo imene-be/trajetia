@@ -3,6 +3,7 @@
 const isProd = process.env.NODE_ENV === 'production'
 
 export function loadConfig(overrides = {}) {
+  const aiAppleExecutable = process.platform === 'darwin' ? process.env.AI_APPLE_EXECUTABLE || '' : ''
   const config = {
     isProd,
     port: Number(process.env.PORT || 3001),
@@ -25,11 +26,12 @@ export function loadConfig(overrides = {}) {
     //  - l'API Claude (payante) : ANTHROPIC_API_KEY (lue par le SDK).
     aiBaseUrl: (process.env.AI_BASE_URL || '').replace(/\/+$/, ''),
     aiApiKey: process.env.AI_API_KEY || '',
-    aiEnabled: Boolean(process.env.AI_BASE_URL && process.env.AI_MODEL) || Boolean(process.env.ANTHROPIC_API_KEY),
+    aiAppleExecutable,
+    aiEnabled: Boolean(process.env.AI_BASE_URL && process.env.AI_MODEL) || Boolean(process.env.ANTHROPIC_API_KEY || aiAppleExecutable),
     // Plusieurs modèles possibles, séparés par des virgules : si le premier a épuisé son quota gratuit du jour (erreur 429), on essaie le suivant
     aiModels: (process.env.AI_MODEL || (process.env.AI_BASE_URL ? '' : 'claude-haiku-5-5')).split(',').map((m) => m.trim()).filter(Boolean),
     aiModel: (process.env.AI_MODEL || (process.env.AI_BASE_URL ? '' : 'claude-haiku-5-5')).split(',')[0].trim(),
-    aiTimeoutMs: Number(process.env.AI_TIMEOUT_MS || 3000),
+    aiTimeoutMs: Number(process.env.AI_TIMEOUT_MS || (aiAppleExecutable ? 10_000 : 3000)),
     aiBudgetMinute: 30,
     // Notifications web push (générées avec `npm run vapid`)
     vapidPublicKey: process.env.VAPID_PUBLIC_KEY || '',

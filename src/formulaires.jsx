@@ -2,7 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react'
 import { Icone } from './Icones.jsx'
 import { api } from './api.js'
 
-export function ChampLieu({ etiquette, lieu, onChoisir, arretsSeulement = false }) {
+export function ChampLieu({ etiquette, lieu, onChoisir, onSaisie, action, arretsSeulement = false }) {
   const [texte, setTexte] = useState(lieu?.label || '')
   const [options, setOptions] = useState([])
   const [etat, setEtat] = useState('')
@@ -48,6 +48,7 @@ export function ChampLieu({ etiquette, lieu, onChoisir, arretsSeulement = false 
   }, [texte, ouvert, lieu?.label, arretsSeulement])
 
   const changer = (valeur) => {
+    onSaisie?.()
     setTexte(valeur); setOuvert(true); setActif(-1); setOptions([]); setEtat('')
     if (lieu && valeur !== lieu.label) onChoisir(null)
   }
@@ -72,7 +73,7 @@ export function ChampLieu({ etiquette, lieu, onChoisir, arretsSeulement = false 
   }, [actif, listeVisible])
 
   return (
-    <div className="champ champ-lieu">
+    <div className={`champ champ-lieu${action ? ' avec-action' : ''}`}>
       <small><label htmlFor={idChamp}>{etiquette}</label></small>
       <input
         id={idChamp} value={texte} placeholder={arretsSeulement ? 'Saisissez un arrêt Ilévia' : 'Arrêt ou adresse'} autoComplete="off"
@@ -81,6 +82,7 @@ export function ChampLieu({ etiquette, lieu, onChoisir, arretsSeulement = false 
         onChange={(e) => changer(e.target.value)} onFocus={(e) => { e.target.select(); setOuvert(true) }}
         onBlur={() => { setOuvert(false); setActif(-1) }} onKeyDown={clavier}
       />
+      {action}
       {listeVisible && (
         <ul className="suggestions" role="listbox" id={idListe} aria-label={etiquette}>
           {options.map((o, i) => (

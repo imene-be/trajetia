@@ -12,7 +12,8 @@ import Departs from './ecrans/Departs.jsx'
 import InfoTrafic from './ecrans/InfoTrafic.jsx'
 import { MODES_TRANSPORT } from '../server/modes-transport.js'
 import { api, mesurerAudience, suivre, suivreScan } from './api.js'
-import { dateParis, heureDate, heureParDefaut, versTrajet, etiqueter } from './data.js'
+import { dateIso, hhmmVersSecondes, jourVise } from '../server/temps.js'
+import { heureDate, horaireParDefaut, versTrajet, etiqueter } from './data.js'
 
 const PREFS_PAR_DEFAUT = {
   priorite: 'arrivee', arriverHeure: true, moinsChangements: true, moinsMarche: false, eviterRetards: true,
@@ -47,6 +48,11 @@ function lienFavori() {
 
 const TOUS_TRANSPORTS = Object.keys(MODES_TRANSPORT)
 const RECHERCHE_VIDE = { etat: 'vide', trajets: [], perturbation: null }
+const ERREURS_POSITION = {
+  1: 'Autorisez la localisation dans les réglages du site, puis réessayez.',
+  2: 'Votre appareil ne parvient pas à vous localiser. Réessayez dans un instant.',
+  3: 'La localisation prend trop de temps. Réessayez.',
+}
 const base64VersOctets = (b64) => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
 
 export default function App() {
@@ -56,8 +62,7 @@ export default function App() {
   const [prefs, setPrefs] = useState(lirePrefsLocales)
   const [depart, setDepart] = useState(null)
   const [arrivee, setArrivee] = useState(null)
-  const [arriverPour, setArriverPour] = useState(() => heureParDefaut())
-  const [date, setDate] = useState(() => dateParis())
+  const [{ arriverPour, date }, setHoraire] = useState(horaireParDefaut)
   const [modesTransport, setModesTransport] = useState([])
   const [mode, setMode] = useState('departure')
   const [recherche, setRecherche] = useState(RECHERCHE_VIDE)
@@ -66,9 +71,11 @@ export default function App() {
   const [alertes, setAlertes] = useState([])
   const [feuille, setFeuille] = useState(null)
   const [message, toast] = useState('')
+  const [position, setPosition] = useState({ etat: 'repos' })
   const [favoriLie, setFavoriLie] = useState(lienFavori)
   const [audience, setAudience] = useState(() => mesurerAudience())
   const requete = useRef(null)
+  const appliquerPositionAuDepart = useRef(false)
   const derniereRecherche = useRef(null)
   const contenu = useRef(null)
   const focusAuChangement = useRef(false)
@@ -91,6 +98,7 @@ export default function App() {
     rechargerSante()
     api.moi().then((r) => chargerCompte(r.user)).catch(() => {})
     const revenir = () => {
+      appliquerPositionAuDepart.current = false
       focusAuChangement.current = true
       setEcran(lireEcran())
       setFavoriLie(lienFavori())
@@ -145,7 +153,7 @@ export default function App() {
     requete.current = controle
     const params = {
       from: d.id, to: a.id, arrive: options.arrive || arriverPour, mode: options.mode || mode,
-      date: options.date ?? date, incident: options.incident,
+      date: options.date ?? date,
       modesTransport: modesTransport.length ? modesTransport : undefined,
     }
     const cle = JSON.stringify([params.from, params.to, params.mode, params.modesTransport, params.mode === 'arrival' ? [params.date, params.arrive] : null])
@@ -158,22 +166,29 @@ export default function App() {
       const p = touche?.perturbations[0]
       const resultat = {
         etat: 'ok', trajets, date: rep.date, cible: rep.targetAt, tempsReel: rep.realtime, realtimeAt: rep.realtimeAt,
-        simulation: rep.simulated, consulteA: new Date().toISOString(), parametres: { d, a, ...params },
+        simulation: rep.simulated, presentation: rep.presentation, consulteA: new Date().toISOString(), parametres: { d, a, ...params },
         perturbation: p ? {
           ligne: p.title, cause: p.message, dureeMin: p.delayMin, simulee: p.simulated, habituel: touche,
-          continuerArrivee: touche.arrivee, alternatives: trajets.filter((t) => t !== touche && t.disponible),
+          alternatives: trajets.filter((t) => t !== touche && t.disponible),
         } : null,
       }
-      if (!params.incident) derniereRecherche.current = { cle, resultat }
+      if (!rep.simulated) derniereRecherche.current = { cle, resultat }
       setRecherche(resultat)
+      if (resultat.presentation) suivre('demo_started')
+      else if (resultat.perturbation && !resultat.simulation) suivre('alternative_viewed')
       return resultat
     } catch (e) {
       if (!controle.signal.aborted) {
         const dernier = derniereRecherche.current
         const indisponible = e.status === undefined || [502, 503, 504].includes(e.status)
-        if (!params.incident && indisponible && dernier?.cle === cle) {
+        if (indisponible && dernier?.cle === cle) {
           setRecherche({ ...dernier.resultat, ancien: true, erreur: e.message, perturbation: null })
-        } else setRecherche({ ...RECHERCHE_VIDE, etat: 'erreur', erreur: e.message })
+        } else {
+          const message = e.code === 'lieu_inconnu' && [d, a].some((lieu) => lieu.type === 'position')
+            ? 'Aucun arrêt Ilévia accessible depuis cette position. Choisissez un arrêt ou une adresse.'
+            : e.message
+          setRecherche({ ...RECHERCHE_VIDE, etat: 'erreur', erreur: message })
+        }
       }
       return null
     }
@@ -186,11 +201,54 @@ export default function App() {
     else url.searchParams.set('ecran', nom)
     if (url.href !== location.href) history.pushState(null, '', url)
     if (ecran === nom) contenu.current?.scrollTo(0, 0)
-    else focusAuChangement.current = true
+    else {
+      appliquerPositionAuDepart.current = false
+      focusAuChangement.current = true
+    }
     setEcran(nom)
     setFavoriLie(null)
-    if ((nom === 'perturbation' || nom === 'itineraires') && recherche.perturbation && !recherche.simulation) suivre('alternative_viewed')
+    if (nom === 'itineraires' && recherche.perturbation && !recherche.simulation) suivre('alternative_viewed')
     if (nom === 'alertes' && user) api.alertes().then((a) => setAlertes(a.alerts)).catch((e) => toast(e.message))
+  }
+
+  const annulerDepartLocalise = () => { appliquerPositionAuDepart.current = false }
+
+  const choisirDepart = (lieu) => {
+    annulerDepartLocalise()
+    setDepart(lieu)
+    annulerRecherche()
+  }
+
+  const utiliserPositionDepart = ({ lat, lon }) => {
+    choisirDepart({ id: `addr:${lon.toFixed(5)},${lat.toFixed(5)}`, label: 'Position actuelle', type: 'position', lat, lon })
+  }
+
+  const localiser = ({ pourDepart = false } = {}) => {
+    if (position.etat === 'recherche') return
+    const signaler = (erreur) => {
+      annulerDepartLocalise()
+      setPosition((avant) => ({ ...avant, etat: 'erreur', erreur, pourDepart }))
+    }
+    if (!window.isSecureContext) {
+      signaler('Ouvrez TrajetIA en HTTPS pour utiliser la localisation.')
+      return
+    }
+    if (!navigator.geolocation) {
+      signaler('La localisation est indisponible dans ce navigateur.')
+      return
+    }
+
+    appliquerPositionAuDepart.current = pourDepart
+    setPosition((avant) => ({ ...avant, etat: 'recherche', pourDepart }))
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      const { latitude: lat, longitude: lon, accuracy: precision } = coords
+      const point = { lat, lon, precision }
+      const departRenseigne = appliquerPositionAuDepart.current
+      if (departRenseigne) utiliserPositionDepart(point)
+      setPosition({ etat: 'trouvee', point, departRenseigne })
+    }, (erreur) => signaler(ERREURS_POSITION[erreur.code] || 'La position est indisponible.'), {
+      enableHighAccuracy: true, maximumAge: 30_000, timeout: 10_000,
+    })
   }
 
   const basculerTransport = (type) => {
@@ -210,12 +268,13 @@ export default function App() {
   }
 
   const ouvrirTrajet = (t) => {
-    setDepart(t.from)
+    const cible = jourVise(hhmmVersSecondes(t.arriveBy))
+    if (!cible) { toast('Choisissez une autre heure d’arrivée.'); return }
+    const jour = dateIso(cible.jourCivil)
+    choisirDepart(t.from)
     setArrivee(t.to)
     setMode('arrival')
-    setArriverPour(t.arriveBy)
-    const jour = dateParis(t.arriveBy < heureDate(Date.now()) ? Date.now() + 86400_000 : Date.now())
-    setDate(jour)
+    setHoraire({ arriverPour: t.arriveBy, date: jour })
     aller('accueil')
     chercher(t.from, t.to, { mode: 'arrival', arrive: t.arriveBy, date: jour })
   }
@@ -223,6 +282,10 @@ export default function App() {
   const enregistrerTrajet = () => {
     if (!depart || !arrivee) { toast('Choisissez le départ et l’arrivée.'); return }
     if (mode !== 'arrival') { toast('Indiquez une heure d’arrivée pour ce favori.'); return }
+    if ([depart, arrivee].some((lieu) => lieu.type === 'position')) {
+      toast('Sélectionnez un arrêt ou une adresse pour enregistrer ce favori.')
+      return
+    }
     const faire = async () => {
       try {
         const { trip } = await api.creerTrajet({ name: `${depart.label} → ${arrivee.label}`, from: depart, to: arrivee, arriveBy: arriverPour, alertsOn: false })
@@ -236,21 +299,17 @@ export default function App() {
   }
 
   const app = {
-    sante, user, prefs, depart, arrivee, date, mode, modesTransport, arriverPour, recherche, choix, audience,
+    sante, user, prefs, depart, arrivee, date, mode, modesTransport, arriverPour, recherche, choix, audience, position,
     trajetsEnregistres, alertes, favoriLie,
-    rechargerSante, chercher, aller, toast, changerPref, ouvrirTrajet, enregistrerTrajet, basculerTransport,
+    rechargerSante, chercher, aller, toast, changerPref, ouvrirTrajet, enregistrerTrajet, basculerTransport, localiser,
     ouvrirCompte: () => setFeuille({}),
-    setDepart: (lieu) => { setDepart(lieu); annulerRecherche() },
+    setDepart: choisirDepart,
+    annulerDepartLocalise,
     setArrivee: (lieu) => { setArrivee(lieu); annulerRecherche() },
-    setArriverPour: (h) => { setArriverPour(h); annulerRecherche() },
-    setDate: (d) => { setDate(d); annulerRecherche() },
+    setArriverPour: (h) => { setHoraire((horaire) => ({ ...horaire, arriverPour: h })); annulerRecherche() },
+    setDate: (d) => { setHoraire((horaire) => ({ ...horaire, date: d })); annulerRecherche() },
     setMode: (m) => { setMode(m); annulerRecherche() },
     basculerAudience: (actif) => { setAudience(mesurerAudience(actif)) },
-    simuler: async () => {
-      const r = await chercher(depart, arrivee, { incident: true })
-      if (r?.perturbation) { suivre('demo_started'); aller('perturbation') }
-      else if (r) toast('Le scénario n’a produit aucun incident sur ce trajet.')
-    },
     choisir: (trajet) => {
       if (!trajet.disponible || recherche.ancien) return
       setChoix({ trajet, depart, arrivee })
@@ -258,7 +317,7 @@ export default function App() {
     },
     recalculer: async (dep = choix?.depart) => {
       if (!dep || !choix?.arrivee) return
-      setDepart(dep)
+      choisirDepart(dep)
       setArrivee(choix.arrivee)
       setMode('departure')
       aller('accueil')

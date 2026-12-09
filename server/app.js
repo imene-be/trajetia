@@ -48,13 +48,16 @@ export function creerApp({ db, config, provider, claude, pushSender, fraicheur }
   const recommander = creerRecommandeur({ db, config, client: claude })
 
   const api = express.Router()
+  const nomIa = config.aiBaseUrl ? `${new URL(config.aiBaseUrl).host} · ${config.aiModel}`
+    : config.aiAppleExecutable ? 'Apple Intelligence' : 'Claude · ' + config.aiModel
+
   api.get('/health', (_req, res) => res.json({
     ok: true,
     source: provider ? { name: provider.name, real: provider.real, ready: provider.ready !== false, error: Boolean(provider.error) } : null,
     simulation: Boolean(config.simulationEnabled),
     ia: config.aiEnabled || Boolean(claude),
     recommandation: config.aiEnabled || claude ? 'ia' : 'regles',
-    iaModele: config.aiEnabled ? (config.aiBaseUrl ? `${new URL(config.aiBaseUrl).host} · ${config.aiModel}` : `Claude · ${config.aiModel}`) : null,
+    iaModele: config.aiEnabled ? nomIa : null,
     push: push.configure || Boolean(pushSender),
   }))
   // Session : répond toujours 200 (utilisateur ou null), pour que le navigateur n'affiche pas d'erreur quand on n'est pas connecté

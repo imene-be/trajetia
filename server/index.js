@@ -9,7 +9,9 @@ app.listen(config.port, config.host, () => {
   console.log(`TrajetIA : http://localhost:${config.port}`)
   console.log(`  base de données : ${db.type === 'postgres' ? 'PostgreSQL (DATABASE_URL)' : 'PostgreSQL local intégré (' + config.databaseUrl + ')'}`)
   console.log(`  données de transport : ${provider.real ? provider.name + ' (réelles)' : 'DÉMONSTRATION (fictives)'}`)
-  console.log(`  IA : ${config.aiEnabled ? (config.aiBaseUrl ? new URL(config.aiBaseUrl).host + ' · ' : 'Claude · ') + config.aiModel : 'non configurée : recommandation automatique par règles (gratuite)'}`)
+  const nomIa = config.aiBaseUrl ? `${new URL(config.aiBaseUrl).host} · ${config.aiModel}`
+    : config.aiAppleExecutable ? 'Apple Intelligence' : 'Claude · ' + config.aiModel
+  console.log(`  IA : ${config.aiEnabled ? nomIa : 'non configurée : recommandation automatique par règles (gratuite)'}`)
   console.log(`  notifications : ${push.configure ? 'actives' : 'non configurées (npm run vapid)'}`)
 })
 
