@@ -10,6 +10,7 @@ export function ChampLieu({ etiquette, lieu, onChoisir, onSaisie, action, arrets
   const [actif, setActif] = useState(-1)
   const libelleSelection = useRef(lieu?.label)
   const zone = useRef(null)
+  const toucher = useRef(0) // hauteur où le doigt s’est posé, pour distinguer un toucher d’un défilement
   const idListe = useId()
   const idChamp = useId()
 
@@ -115,7 +116,14 @@ export function ChampLieu({ etiquette, lieu, onChoisir, onSaisie, action, arrets
         <ul className="suggestions" role="listbox" id={idListe} aria-label={etiquette}>
           {options.map((o, i) => (
             <li className={i === actif ? 'actif' : ''} key={o.id} role="option" id={idOption(i)} aria-selected={i === actif}
-              onPointerDown={(e) => e.preventDefault()} onClick={() => choisir(o)}>
+              onPointerDown={(e) => e.preventDefault()} onClick={() => choisir(o)}
+              onTouchStart={(e) => { toucher.current = e.touches[0].clientY }}
+              onTouchEnd={(e) => {
+                // Sur téléphone, on choisit dès que le doigt se lève : le clavier peut se fermer et déplacer la page avant le « clic »
+                if (Math.abs(e.changedTouches[0].clientY - toucher.current) > 10) return // c’était un défilement
+                e.preventDefault() // évite un second clic sur ce qui se trouve dessous
+                choisir(o)
+              }}>
               <Icone nom={o.type === 'address' ? 'pin' : 'bus'} taille={16} />
               <span>{o.label}{o.detail && <small>{o.detail}</small>}</span>
               <small>{o.type === 'address' ? 'Adresse' : 'Arrêt'}</small>
