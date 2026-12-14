@@ -9,6 +9,7 @@ export function ChampLieu({ etiquette, lieu, onChoisir, onSaisie, action, arrets
   const [ouvert, setOuvert] = useState(false)
   const [actif, setActif] = useState(-1)
   const libelleSelection = useRef(lieu?.label)
+  const zone = useRef(null)
   const idListe = useId()
   const idChamp = useId()
 
@@ -33,19 +34,43 @@ export function ChampLieu({ etiquette, lieu, onChoisir, onSaisie, action, arrets
     const controle = new AbortController()
     setEtat('recherche')
     const minuteur = setTimeout(async () => {
+      let complet = false
+      // Les arrêts répondent tout de suite, les adresses dépendent d'un service externe plus lent :
+      // on affiche les arrêts d'abord, puis on ajoute les adresses à la suite quand elles arrivent.
+      if (!arretsSeulement) {
+        api.lieux(q, controle.signal, true).then((r) => {
+          const arrets = r.places.filter((p) => p.type === 'stop_area').slice(0, 5)
+          if (controle.signal.aborted || complet || !arrets.length) return
+          setOptions(arrets)
+          setActif(-1)
+          setEtat('')
+        }).catch(() => {})
+      }
       try {
         const r = await api.lieux(q, controle.signal, arretsSeulement)
         if (controle.signal.aborted) return
+        complet = true
         const candidats = arretsSeulement ? r.places.filter((p) => p.type === 'stop_area') : r.places
         setOptions(candidats)
-        setActif(-1)
         setEtat(candidats.length ? '' : 'aucun')
       } catch {
-        if (!controle.signal.aborted) { setOptions([]); setEtat('erreur') }
+        // Si les arrêts sont déjà affichés, on les garde
+        if (!controle.signal.aborted) setOptions((liste) => { if (!liste.length) setEtat('erreur'); return liste })
       }
-    }, 250)
+    }, 120)
     return () => { controle.abort(); clearTimeout(minuteur) }
   }, [texte, ouvert, lieu?.label, arretsSeulement])
+
+  // Sur téléphone, toucher une suggestion peut retirer le focus du champ avant le « clic ».
+  // La liste ne se ferme donc pas à la simple perte de focus, mais quand on touche en dehors du champ.
+  useEffect(() => {
+    if (!ouvert) return undefined
+    const fermerSiDehors = (e) => {
+      if (!zone.current?.contains(e.target)) { setOuvert(false); setActif(-1) }
+    }
+    document.addEventListener('pointerdown', fermerSiDehors)
+    return () => document.removeEventListener('pointerdown', fermerSiDehors)
+  }, [ouvert])
 
   const changer = (valeur) => {
     onSaisie?.()
@@ -73,14 +98,17 @@ export function ChampLieu({ etiquette, lieu, onChoisir, onSaisie, action, arrets
   }, [actif, listeVisible])
 
   return (
-    <div className={`champ champ-lieu${action ? ' avec-action' : ''}`}>
+    <div className={`champ champ-lieu${action ? ' avec-action' : ''}`} ref={zone}>
       <small><label htmlFor={idChamp}>{etiquette}</label></small>
       <input
         id={idChamp} value={texte} placeholder={arretsSeulement ? 'Saisissez un arrêt Ilévia' : 'Arrêt ou adresse'} autoComplete="off"
         role="combobox" aria-expanded={listeVisible} aria-controls={listeVisible ? idListe : undefined}
         aria-activedescendant={listeVisible && actif >= 0 ? idOption(actif) : undefined} aria-autocomplete="list"
         onChange={(e) => changer(e.target.value)} onFocus={(e) => { e.target.select(); setOuvert(true) }}
-        onBlur={() => { setOuvert(false); setActif(-1) }} onKeyDown={clavier}
+        onBlur={(e) => {
+          // Navigation au clavier : le focus passe à un autre élément, on ferme la liste
+          if (e.relatedTarget) { setOuvert(false); setActif(-1) }
+        }} onKeyDown={clavier}
       />
       {action}
       {listeVisible && (
