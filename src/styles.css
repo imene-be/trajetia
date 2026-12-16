@@ -713,3 +713,5 @@ svg { flex-shrink: 0; vertical-align: middle; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; scroll-behavior: auto !important; }
 }
+
+.coeur-trajet { margin-inline-start: auto; flex: 0 0 auto; }

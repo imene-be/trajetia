@@ -1,6 +1,7 @@
 import React, { useId, useState } from 'react'
 import { Icone } from '../Icones.jsx'
 import { LigneEtapes, Pastille } from '../composants.jsx'
+import CoeurFavori from '../CoeurFavori.jsx'
 import { heureDate, horodatage, libelleHoraire, minuteAffichee, suffixeJour } from '../data.js'
 import { classer, expliquerChoix } from '../ia.js'
 import { useRecommandation } from '../useRecommandation.js'
@@ -43,7 +44,7 @@ function Indicateurs({ trajet, afficherDuree = true }) {
   )
 }
 
-function OptionTrajet({ option, recommandation, date, onChoisir }) {
+function OptionTrajet({ app, option, recommandation, date, onChoisir }) {
   const temps = ecartArrivees(option, recommandation)
   const marche = option.marche - recommandation.marche
   const changements = option.correspondances - recommandation.correspondances
@@ -62,6 +63,7 @@ function OptionTrajet({ option, recommandation, date, onChoisir }) {
         <div><small>Arrivée{suffixeJour(option.arriveeAt, date)}</small><strong>{arrivee}</strong></div>
         <div><small>Départ{suffixeJour(option.departAt, date)}</small><b>{heureDate(option.departAt, option.depart)}</b></div>
         {option.perturbations.length > 0 && <Pastille type="orange">Perturbé</Pastille>}
+        <CoeurFavori app={app} trajet={option} />
       </div>
       <LigneEtapes etapes={option.etapes} avecLigne />
       {ecarts.length > 0 ? <ul className="assistant-ecarts" aria-label="Écarts avec le trajet recommandé">
@@ -77,7 +79,7 @@ function OptionTrajet({ option, recommandation, date, onChoisir }) {
   )
 }
 
-export default function AssistantTrajet({ info, trajets, presentation, date, cible, prefs, modeleActif, onChoisir, onCarte }) {
+export default function AssistantTrajet({ app, info, trajets, presentation, date, cible, prefs, modeleActif, onChoisir, onCarte }) {
   const titre = useId()
   const titreAlternative = useId()
   const [priorite, setPriorite] = useState(prefs.priorite)
@@ -128,6 +130,7 @@ export default function AssistantTrajet({ info, trajets, presentation, date, cib
         <header className="assistant-entete">
           <span className="embleme"><Icone nom="sparkles" taille={24} /></span>
           <h2 id={titre}>Assistant TrajetIA</h2>
+          <CoeurFavori app={app} trajet={trajet} />
         </header>
         {groupes.size > 1 && <fieldset className="assistant-priorites">
           <legend className="sr-only">Choisir une priorité</legend>
@@ -193,13 +196,13 @@ export default function AssistantTrajet({ info, trajets, presentation, date, cib
       </div>
       {alternative && <section className="carte-blanche assistant-alternative" aria-labelledby={titreAlternative}>
         <h3 id={titreAlternative}>Autre itinéraire</h3>
-        <OptionTrajet option={alternative} recommandation={trajet} date={date} onChoisir={onChoisir} />
+        <OptionTrajet app={app} option={alternative} recommandation={trajet} date={date} onChoisir={onChoisir} />
       </section>}
       {autres.length > 0 && <details className="assistant-options">
         <summary>{libelleAutres} <Icone nom="chevronRight" taille={17} /></summary>
         <ul className="assistant-autres">
           {autres.map((option) => <li key={option.id}>
-            <OptionTrajet option={option} recommandation={trajet} date={date} onChoisir={onChoisir} />
+            <OptionTrajet app={app} option={option} recommandation={trajet} date={date} onChoisir={onChoisir} />
           </li>)}
         </ul>
       </details>}

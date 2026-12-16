@@ -4,11 +4,12 @@ import { Icone } from '../Icones.jsx'
 import { Entete, IconeMode, LigneEtapes, Pastille } from '../composants.jsx'
 import { ChampLieu } from '../formulaires.jsx'
 import AssistantTrajet from './AssistantTrajet.jsx'
+import CoeurFavori from '../CoeurFavori.jsx'
 import { dateParis, heureDate, jourLocal, libelleHoraire, suffixeJour } from '../data.js'
 
 const Carte = lazy(() => import('../Carte.jsx'))
 
-export function CarteTrajet({ trajet, cible, date = dateParis(), action, choisir, surCarte, lectureSeule }) {
+export function CarteTrajet({ trajet, cible, date = dateParis(), action, choisir, surCarte, lectureSeule, app }) {
   const etape = trajet.etapes.find((e) => e.mode !== 'marche')
   const enRetard = cible && trajet.arriveeAt && Date.parse(trajet.arriveeAt) > Date.parse(cible)
   const avantage = trajet.etiquettes[0]
@@ -24,6 +25,7 @@ export function CarteTrajet({ trajet, cible, date = dateParis(), action, choisir
             {(lectureSeule || trajet.horaire !== 'simulated') &&
               <Pastille type={tempsReel ? 'vert' : 'gris'} icone={tempsReel ? 'radio' : 'clock'}>{lectureSeule ? 'Dernier résultat connu' : libelleHoraire(trajet.horaire)}</Pastille>}
             {enRetard && <Pastille type="orange">Après l’heure demandée</Pastille>}
+            {!lectureSeule && <CoeurFavori app={app} trajet={trajet} />}
           </div>
           <div className="horaires-trajet horaires-carte">
             <div><small>Départ{suffixeJour(trajet.departAt, date)}</small><b>{heureDate(trajet.departAt, trajet.depart)}</b></div>
@@ -194,8 +196,6 @@ export default function Accueil({ app }) {
                 <span>{recherche.parametres.d.label} → {recherche.parametres.a.label}</span>
               </p>}
               {recherche.date && <p className="contexte-trajet">{jourLocal(recherche.date)}{recherche.realtimeAt && recherche.tempsReel && ' · Données mises à jour à ' + heureDate(recherche.realtimeAt)}</p>}
-              {!recherche.ancien && mode === 'arrival' && proposes.length > 0 &&
-                <button type="button" className="bouton-contour" onClick={app.enregistrerTrajet}><Icone nom="heart" taille={16} /> Ajouter aux favoris</button>}
             </div>
             {recherche.ancien && <p className="note orange" role="status">{recherche.erreur} Résultat conservé à {heureDate(recherche.consulteA)}. Relancez la recherche avant de partir.</p>}
             {carte && !recherche.ancien && <aside className="carte-resultats" aria-label="Carte du trajet">
@@ -207,11 +207,11 @@ export default function Accueil({ app }) {
                 <Carte depart={depart} arrivee={arrivee} trajet={affiche} position={app.position} onLocaliser={app.localiser} />
               </Suspense>
             </aside>}
-            {!recherche.ancien && <AssistantTrajet info={recherche.perturbation} trajets={proposes} presentation={recherche.presentation}
+            {!recherche.ancien && <AssistantTrajet app={app} info={recherche.perturbation} trajets={proposes} presentation={recherche.presentation}
               cible={recherche.cible} date={recherche.date} prefs={app.prefs} modeleActif={app.sante?.ia} onChoisir={app.choisir} onCarte={afficherSurCarte} />}
             {recherche.trajets.filter((t) => recherche.ancien || (!t.disponible && t !== recherche.perturbation?.habituel))
               .map((t) => <CarteTrajet key={t.id} trajet={t} cible={recherche.cible} date={recherche.date} choisir={app.choisir}
-                lectureSeule={recherche.ancien} surCarte={afficherSurCarte} />)}
+                lectureSeule={recherche.ancien} surCarte={afficherSurCarte} app={app} />)}
           </>
         )}
       </section>}

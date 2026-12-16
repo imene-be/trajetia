@@ -64,7 +64,7 @@ export default function Favoris({ app }) {
         <button className="bouton-principal" onClick={app.ouvrirCompte}>Créer un compte ou me connecter</button>
       </EtatVide>}
       {app.user && !app.trajetsEnregistres.length && <EtatVide icone="heart" titre="Aucun trajet enregistré">
-        <p>Choisissez une heure d’arrivée dans votre recherche pour enregistrer un trajet.</p>
+        <p>Lancez une recherche puis touchez le cœur d’un trajet pour l’enregistrer.</p>
         <button className="bouton-principal" onClick={() => app.aller('accueil')}>Rechercher un trajet</button>
       </EtatVide>}
       {app.trajetsEnregistres.map((trajet) => <Favori key={trajet.id} app={app} trajet={trajet} />)}

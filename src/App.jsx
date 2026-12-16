@@ -13,7 +13,7 @@ import InfoTrafic from './ecrans/InfoTrafic.jsx'
 import { MODES_TRANSPORT } from '../server/modes-transport.js'
 import { api, mesurerAudience, suivre, suivreScan } from './api.js'
 import { dateIso, hhmmVersSecondes, jourVise } from '../server/temps.js'
-import { heureDate, horaireParDefaut, versTrajet, etiqueter } from './data.js'
+import { heureDate, horaireParDefaut, versTrajet, etiqueter, heure } from './data.js'
 
 const PREFS_PAR_DEFAUT = {
   priorite: 'arrivee', arriverHeure: true, moinsChangements: true, moinsMarche: false, eviterRetards: true,
@@ -279,29 +279,57 @@ export default function App() {
     chercher(t.from, t.to, { mode: 'arrival', arrive: t.arriveBy, date: jour })
   }
 
-  const enregistrerTrajet = () => {
-    if (!depart || !arrivee) { toast('Choisissez le départ et l’arrivée.'); return }
-    if (mode !== 'arrival') { toast('Indiquez une heure d’arrivée pour ce favori.'); return }
-    if ([depart, arrivee].some((lieu) => lieu.type === 'position')) {
-      toast('Sélectionnez un arrêt ou une adresse pour enregistrer ce favori.')
+  // Un favori = départ + arrivée + heure d'arrivée (celle affichée sur le trajet touché)
+  const heureFavori = (t) => heureDate(t.arriveeAt, t.arrivee)
+
+  // La position GPS varie de quelques mètres d'une recherche à l'autre : on la compare à 150 m près
+  const memeLieu = (enregistre, lieu) => {
+    if (enregistre.id === lieu.id) return true
+    if (lieu.type !== 'position' || !enregistre.id.startsWith('addr:')) return false
+    const [lon, lat] = enregistre.id.slice(5).split(',').map(Number)
+    return Math.hypot((lat - lieu.lat) * 111_000, (lon - lieu.lon) * 71_000) < 150
+  }
+
+  const favoriDe = (trajet) => {
+    const p = recherche.parametres
+    if (!p) return null
+    const heureVisee = heureFavori(trajet)
+    return trajetsEnregistres.find((f) => f.arriveBy === heureVisee && memeLieu(f.from, p.d) && memeLieu(f.to, p.a)) || null
+  }
+
+  const basculerFavori = async (trajet) => {
+    const p = recherche.parametres
+    if (!p) return
+    const existant = favoriDe(trajet)
+    if (existant) {
+      if (existant.alertsOn) { toast('Ce favori est surveillé : retirez-le depuis Mes favoris.'); return }
+      try {
+        await api.supprimerTrajet(existant.id)
+        setTrajetsEnregistres((l) => l.filter((t) => t.id !== existant.id))
+        toast('Retiré de vos favoris.')
+      } catch (e) { toast(e.message) }
       return
     }
+    // « Position actuelle » n'aurait plus de sens plus tard : on nomme le point d'après le premier arrêt
+    const arret = trajet.etapes.find((e) => e.mode !== 'marche')?.de
+    const depuis = p.d.type === 'position' ? { id: p.d.id, label: arret ? `Près de ${arret}`.slice(0, 120) : 'Point de départ enregistré' } : p.d
     const faire = async () => {
       try {
-        const { trip } = await api.creerTrajet({ name: `${depart.label} → ${arrivee.label}`, from: depart, to: arrivee, arriveBy: arriverPour, alertsOn: false })
+        const { trip } = await api.creerTrajet({ name: `${depuis.label} → ${p.a.label}`.slice(0, 60), from: depuis, to: p.a, arriveBy: heureFavori(trajet), alertsOn: false })
         setTrajetsEnregistres((l) => [...l, trip])
         suivre('trip_saved')
         toast('Trajet ajouté à vos favoris.')
       } catch (e) { toast(e.message) }
     }
-    if (!user) setFeuille({ message: 'Connectez-vous pour synchroniser ce trajet.', apres: faire })
-    else faire()
+    if (!user) setFeuille({ message: 'Connectez-vous pour enregistrer ce trajet.', apres: faire })
+    else await faire()
   }
 
   const app = {
+    peutEnregistrer: Boolean(recherche.parametres && !recherche.ancien),
     sante, user, prefs, depart, arrivee, date, mode, modesTransport, arriverPour, recherche, choix, audience, position,
     trajetsEnregistres, alertes, favoriLie,
-    rechargerSante, chercher, aller, toast, changerPref, ouvrirTrajet, enregistrerTrajet, basculerTransport, localiser,
+    rechargerSante, chercher, aller, toast, changerPref, ouvrirTrajet, favoriDe, basculerFavori, basculerTransport, localiser,
     ouvrirCompte: () => setFeuille({}),
     setDepart: choisirDepart,
     annulerDepartLocalise,

@@ -27,7 +27,7 @@ export default function Itineraires({ app }) {
           </div>
           {liste.map((t) => <div key={t.id}>
             {reco?.idTrajet === t.id && reco.raison && <p className="note vert" role="status">{reco.raison}</p>}
-            <CarteTrajet trajet={t} cible={cible} date={app.recherche.date} choisir={app.choisir} />
+            <CarteTrajet trajet={t} cible={cible} date={app.recherche.date} choisir={app.choisir} app={app} />
           </div>)}
         </>
       ) : <p className="note gris">Aucune alternative dans la recherche actuelle.</p>}
