@@ -212,6 +212,7 @@ export default function Accueil({ app }) {
             {recherche.trajets.filter((t) => recherche.ancien || (!t.disponible && t !== recherche.perturbation?.habituel))
               .map((t) => <CarteTrajet key={t.id} trajet={t} cible={recherche.cible} date={recherche.date} choisir={app.choisir}
                 lectureSeule={recherche.ancien} surCarte={afficherSurCarte} app={app} />)}
+            {recherche.simulation && !recherche.ancien && <p className="mention-demo">Exemple de démonstration : retard simulé.</p>}
           </>
         )}
       </section>}

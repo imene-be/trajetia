@@ -7,7 +7,7 @@ import { fraicheurIlevia } from './providers/ilevia.js'
 const HEURE = /^([01]\d|2[0-3]):[0-5]\d$/
 
 // Recherche de lieux et d'itinéraires, départs par arrêt et état du temps réel.
-export function creerItineraires({ provider, fraicheur = provider?.mesurer || fraicheurIlevia, simulationEnabled = false }) {
+export function creerItineraires({ provider, fraicheur = provider?.mesurer || fraicheurIlevia }) {
   const router = Router()
   router.use(['/places', '/journeys', '/departures', '/traffic', '/data-freshness'], rateLimit({ windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false }))
 
@@ -85,7 +85,8 @@ export function creerItineraires({ provider, fraicheur = provider?.mesurer || fr
       return res.status(400).json({ error: 'lieux_identiques', message: 'Le départ et l’arrivée doivent être différents.' })
     }
     try {
-      const presentation = simulationEnabled && provider.real
+      // Gare Lille Flandres → Euratechnologies est le trajet de démonstration : retard toujours simulé
+      const presentation = provider.real
         ? scenarioPresentation({ from, to, mode, arrive, date, modesTransport })
         : null
       if (presentation) return res.json({ source: { name: provider.name, real: false }, ...presentation })

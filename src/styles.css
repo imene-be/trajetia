@@ -715,3 +715,4 @@ svg { flex-shrink: 0; vertical-align: middle; }
 }
 
 .coeur-trajet { margin-inline-start: auto; flex: 0 0 auto; }
+.mention-demo { margin-block: 1.2rem 0; text-align: center; font-size: .75rem; opacity: .6; }

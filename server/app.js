@@ -80,7 +80,7 @@ export function creerApp({ db, config, provider, claude, pushSender, fraicheur }
   api.use(creerAuth({ db, config }))
   api.use(creerCompte({ db, config }))
   api.use(creerTrajets({ db, config, provider }))
-  api.use(creerItineraires({ provider, fraicheur, simulationEnabled: config.simulationEnabled }))
+  api.use(creerItineraires({ provider, fraicheur }))
   api.use(creerRoutesIa({ recommander }))
   api.use(push.router)
   api.use(creerEvenements({ db, config }))
